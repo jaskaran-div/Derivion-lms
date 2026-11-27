@@ -5,6 +5,7 @@ import Link from "next/link";
 import AppLayout from "@/components/layout/AppLayout";
 import UniversalChat from "@/components/chat/UniversalChat";
 import { chatAPI, displayLogin } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/visibleInterval";
 import toast from "react-hot-toast";
 import { MessageSquare, ListFilter } from "lucide-react";
 
@@ -46,8 +47,7 @@ export default function AdminSupportInboxPage() {
   useEffect(() => {
     if (activeTab === "table") {
       load();
-      const t = setInterval(load, 8000);
-      return () => clearInterval(t);
+      return setVisibleInterval(load, 8000);
     }
   }, [activeTab]);
 

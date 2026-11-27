@@ -1,21 +1,20 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/database');
+const cache = require('../config/cache');
 
 // While a one-time password is active, only these endpoints are usable
 const MUST_CHANGE_ALLOWED = ['/api/auth/me', '/api/auth/change-password', '/api/auth/logout', '/api/notifications'];
 
-const authenticate = async (req, res, next) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'Access denied. No token provided.' });
-    }
+// Every API call needs the user's sign-in state. It is cached briefly so a page that makes several calls
+// (or a video player saving progress) costs one database round trip, not one per call. Any write to the
+// user row clears the entry at once (config/database), so deactivation, password changes and a new
+// device sign-in still take effect immediately; the TTL only bounds how long a missed invalidation could last.
+const AUTH_CACHE_TTL_SECONDS = 20;
 
-    const token = authHeader.substring(7);
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const user = await prisma.user.findUnique({
-      where: { id: decoded.userId },
+const loadAuthUser = async (userId) => {
+  const cached = await cache.wrap(`${cache.AUTH_USER_PREFIX}${userId}`, AUTH_CACHE_TTL_SECONDS, async () => {
+    const row = await prisma.user.findUnique({
+      where: { id: userId },
       select: {
         id: true,
         email: true,
@@ -29,6 +28,25 @@ const authenticate = async (req, res, next) => {
         activeSessionId: true,
       },
     });
+    // Cache "not found" too (as false) so a deleted user's token cannot force a query per request
+    return row || false;
+  });
+  if (!cached) return null;
+  // Values come back from JSON when Redis is used: restore the date
+  return { ...cached, passwordChangedAt: cached.passwordChangedAt ? new Date(cached.passwordChangedAt) : null };
+};
+
+const authenticate = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, message: 'Access denied. No token provided.' });
+    }
+
+    const token = authHeader.substring(7);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    const user = await loadAuthUser(decoded.userId);
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Invalid token. User not found.' });
@@ -97,11 +115,10 @@ const optionalAuth = async (req, res, next) => {
     }
     const token = authHeader.substring(7);
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await prisma.user.findUnique({
-      where: { id: decoded.userId },
-      select: { id: true, email: true, firstName: true, lastName: true, role: true, isActive: true },
-    });
-    req.user = user && user.isActive ? user : null;
+    const user = await loadAuthUser(decoded.userId);
+    req.user = user && user.isActive
+      ? { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName, role: user.role, isActive: user.isActive }
+      : null;
   } catch {
     req.user = null;
   }

@@ -111,7 +111,6 @@ model School {
   courseAssignments SchoolCourseAssignment[]
   importJobs    StudentImportJob[]
 
-  @@index([code])
   @@map("schools")
 }
 
@@ -127,7 +126,6 @@ model SchoolMembership {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([schoolId, userId])
-  @@index([schoolId])
   @@index([userId])
   @@map("school_memberships")
 }
@@ -181,7 +179,6 @@ model StudentBatch {
   student    User      @relation("StudentBatches", fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([classId, studentId])
-  @@index([classId])
   @@index([studentId])
   @@map("student_batches")
 }
@@ -196,7 +193,6 @@ model TeacherClassAssignment {
   class     Class    @relation(fields: [classId], references: [id], onDelete: Cascade)
 
   @@unique([teacherId, classId])
-  @@index([teacherId])
   @@index([classId])
   @@map("teacher_class_assignments")
 }
@@ -212,7 +208,6 @@ model SchoolCourseAssignment {
   course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@unique([schoolId, courseId])
-  @@index([schoolId])
   @@map("school_course_assignments")
 }
 
@@ -227,7 +222,6 @@ model ClassCourseAssignment {
   course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
   @@unique([classId, courseId])
-  @@index([classId])
   @@map("class_course_assignments")
 }
 
@@ -333,8 +327,6 @@ model User {
   lessonNotes          LessonNote[]
   sheetRows            SheetRow[]
 
-  @@index([email])
-  @@index([username])
   @@index([createdById])
   @@index([schoolId])
   @@map("users")
@@ -351,7 +343,6 @@ model RevokedToken {
 
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([tokenHash])
   @@index([expiresAt])
   @@map("revoked_tokens")
 }
@@ -462,7 +453,6 @@ model Course {
   sheets            CourseSheet[]
 
   @@index([status, categoryId])
-  @@index([slug])
   @@map("courses")
 }
 
@@ -532,7 +522,6 @@ model Enrollment {
   onboardingTokens OnboardingToken[]
 
   @@unique([userId, courseId])
-  @@index([userId])
   @@index([courseId])
   @@map("enrollments")
 }
@@ -581,7 +570,7 @@ model ContentProgress {
   content        Content   @relation(fields: [contentId], references: [id], onDelete: Cascade)
 
   @@unique([userId, contentId])
-  @@index([userId])
+  @@index([contentId])
   @@map("content_progress")
 }
 
@@ -656,6 +645,7 @@ model AssessmentAttempt {
 
   @@index([userId, assessmentId])
   @@map("assessment_attempts")
+  @@index([assessmentId])
 }
 
 // ==================== FORUM ====================
@@ -715,7 +705,6 @@ model Certificate {
 
   @@unique([userId, courseId])
   @@index([userId])
-  @@index([certificateId])
   @@map("certificates")
 }
 

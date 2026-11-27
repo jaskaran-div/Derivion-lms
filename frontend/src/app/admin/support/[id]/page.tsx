@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import AppLayout from "@/components/layout/AppLayout";
 import { chatAPI, apiErrorMessage, displayLogin } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/visibleInterval";
 import toast from "react-hot-toast";
 import { ArrowLeft, Send, KeyRound } from "lucide-react";
 
@@ -54,8 +55,7 @@ export default function AdminSupportThreadPage() {
 
   useEffect(() => {
     if (id) load();
-    const t = setInterval(() => { if (id) load(); }, 8000);
-    return () => clearInterval(t);
+    return setVisibleInterval(() => { if (id) load(); }, 8000);
   }, [id]);
 
   useEffect(() => {

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { chatAPI, apiErrorMessage, displayLogin } from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
+import { setVisibleInterval } from "@/lib/visibleInterval";
 import toast from "react-hot-toast";
 import {
   Send, Search, MessageSquare, User, Shield, GraduationCap, Sparkles, X, Menu, ChevronRight, CheckCheck,
@@ -116,9 +117,9 @@ export default function UniversalChat({ hint }: { hint?: string }) {
     }
   }, [activeThreadId, loadMessages]);
 
-  // Polling for live messages and conversation updates every 4 seconds
+  // Polling for live messages and conversation updates every 4 seconds (paused while the tab is hidden)
   useEffect(() => {
-    const timer = setInterval(() => {
+    return setVisibleInterval(() => {
       if (activeThreadId) {
         loadMessages(activeThreadId);
       }
@@ -129,8 +130,6 @@ export default function UniversalChat({ hint }: { hint?: string }) {
         })
         .catch(() => {});
     }, 4000);
-
-    return () => clearInterval(timer);
   }, [activeThreadId, loadMessages]);
 
   // Auto scroll to bottom when new messages arrive

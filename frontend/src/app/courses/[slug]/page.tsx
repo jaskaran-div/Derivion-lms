@@ -308,8 +308,11 @@ export default function CourseDetailPage() {
                   disablePictureInPicture={user?.role === "STUDENT"}
                   autoPlay
                   onTimeUpdate={(curr) => {
-                    setCurrentTime(curr);
-                    reportWatchTime(Math.floor(curr));
+                    // Whole seconds: the player fires ~4 times a second, but only a new second
+                    // (shown as the note timestamp) needs this page to re-render
+                    const sec = Math.floor(curr);
+                    setCurrentTime(sec);
+                    reportWatchTime(sec);
                   }}
                   onDurationDetected={(dur) => {
                     // Only staff may correct a lesson's stored length

@@ -108,4 +108,7 @@ const wrap = async (key, ttlSeconds, compute) => {
 
 const isRedisReady = () => redisReady;
 
-module.exports = { get, set, del, delPrefix, wrap, isRedisReady, redisClient: () => (redisReady ? redis : null), rawRedis: redis };
+// Key prefix of the auth middleware's per-user sign-in state (cleared on every user write, see config/database)
+const AUTH_USER_PREFIX = 'auth:user:';
+
+module.exports = { get, set, del, delPrefix, wrap, isRedisReady, AUTH_USER_PREFIX, redisClient: () => (redisReady ? redis : null), rawRedis: redis };

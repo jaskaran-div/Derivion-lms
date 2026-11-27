@@ -4,6 +4,7 @@ const { beforeEach, describe, it } = require('node:test');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { installMockModule, response } = require('./helpers/mocks');
+const { userWriteHook } = require('../src/config/authCacheInvalidation');
 
 process.env.JWT_SECRET = 'access_secret';
 process.env.JWT_REFRESH_SECRET = 'refresh_secret';
@@ -34,7 +35,8 @@ const prisma = {
       if (where.resetPasswordToken) return u.resetPasswordToken === where.resetPasswordToken && u.resetPasswordExpiry > where.resetPasswordExpiry.gt;
       return false;
     }) || null,
-    update: async ({ where, data }) => Object.assign(db.users.find((u) => u.id === where.id), data),
+    // Writes go through the same hook the real client uses, so the auth cache is cleared as in production
+    update: async (args) => userWriteHook({ operation: 'update', args, query: async ({ where, data }) => Object.assign(db.users.find((u) => u.id === where.id), data) }),
   },
   revokedToken: {
     findUnique: async ({ where }) => db.revoked.find((r) => r.tokenHash === where.tokenHash) || null,
@@ -70,7 +72,7 @@ const runAuth = async (token, url = '/api/courses') => {
 };
 
 describe('sessions and passwords', () => {
-  beforeEach(async () => { await reset(); await cache.del('settings:all'); });
+  beforeEach(async () => { await reset(); await cache.del('settings:all'); await cache.delPrefix(cache.AUTH_USER_PREFIX); });
 
   it('rejects access tokens issued before the last password change', async () => {
     const token = jwt.sign({ userId: 'u1', role: 'STUDENT', iat: Math.floor(Date.now() / 1000) - 120 }, process.env.JWT_SECRET);

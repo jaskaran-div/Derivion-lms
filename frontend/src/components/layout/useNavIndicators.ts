@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { activityAPI, usersAPI, type NavIndicators } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/visibleInterval";
 
 const POLL_MS = 45_000;
 
@@ -54,8 +55,7 @@ export function useNavIndicators(userId: string | undefined, pathname: string, h
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
+    return setVisibleInterval(load, POLL_MS);
   }, [load, pathname]);
 
   const activeHref = hrefs.find((h) => pathname === h || pathname.startsWith(`${h}/`));

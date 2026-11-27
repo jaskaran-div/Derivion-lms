@@ -43,6 +43,14 @@ const parseAccessDuration = (body) => {
 
 const SORTABLE = ['createdAt', 'title', 'price', 'totalStudents', 'updatedAt'];
 const CATALOG_TTL = 120;
+const CATALOG_CARD_FIELDS = {
+  id: true, title: true, slug: true, shortDesc: true, thumbnail: true, previewVideo: true,
+  price: true, discountPrice: true, isFree: true, emiEnabled: true, status: true, level: true, language: true, tags: true,
+  totalDuration: true, totalLessons: true, rating: true, totalRatings: true, totalStudents: true,
+  categoryId: true, completionThreshold: true, accessMonths: true, accessEndDate: true, createdAt: true, updatedAt: true,
+  category: { select: { id: true, name: true, slug: true } },
+  _count: { select: { enrollments: true, sections: true } },
+};
 
 // GET /api/courses - Public listing with search & filter (cached per query)
 const getCourses = async (req, res) => {
@@ -84,10 +92,8 @@ const getCourses = async (req, res) => {
           skip: (page - 1) * limit,
           take: limit,
           orderBy: { [sortBy]: sortOrder },
-          include: {
-            category: { select: { id: true, name: true, slug: true } },
-            _count: { select: { enrollments: true, sections: true } },
-          },
+          // Card fields only: the full description, requirements and objectives are loaded on the course page
+          select: CATALOG_CARD_FIELDS,
         }),
         prisma.course.count({ where }),
       ]);
@@ -483,13 +489,20 @@ const completePreviewMultipart = async (req, res) => {
   try {
     const { id } = req.params;
     const { uploadId, key, parts } = req.body;
-    const { cloudFrontUrl } = await completeMultipartUpload(
+    // Only this course's preview folder (the key came from init above)
+    if (typeof key !== 'string' || !key.startsWith(`courses/${id}/preview/`) || !uploadId || !Array.isArray(parts) || parts.length === 0) {
+      return res.status(400).json({ success: false, message: 'Missing or invalid upload data.' });
+    }
+    const { s3Key } = await completeMultipartUpload(
       key,
       uploadId,
       parts.map((p) => ({ ETag: p.ETag, PartNumber: p.PartNumber }))
     );
-    await prisma.course.update({ where: { id }, data: { previewVideo: cloudFrontUrl } });
-    res.json({ success: true, data: { previewVideo: cloudFrontUrl } });
+    // The bucket is private: store the /api/media URL (or CloudFront URL), as the single-request upload does,
+    // not the raw S3 URL, which browsers cannot open
+    const previewVideo = getPublicMediaUrl(s3Key);
+    await prisma.course.update({ where: { id }, data: { previewVideo } });
+    res.json({ success: true, data: { previewVideo } });
   } catch (error) {
     console.error('Complete preview multipart error:', error);
     res.status(500).json({ success: false, message: 'Failed to complete preview upload.' });

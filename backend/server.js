@@ -4,6 +4,7 @@ const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
+const compression = require('compression');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
@@ -21,11 +22,10 @@ const logger = require('./src/config/logger');
 const isProd = process.env.NODE_ENV === 'production';
 
 // ==================== CORS ====================
-// Only our own frontends. Set CLIENT_URL to a comma-separated list for extra origins (e.g. a preview URL).
+// Only our own frontends, from CLIENT_URL (comma-separated). The web app calls /api on its own domain,
+// which needs no CORS. Never list a host we no longer control: these origins may send the refresh cookie
+// (former Vercel/Render hosts were removed for that reason).
 const allowedOrigins = new Set([
-  // Deployed frontends (Vercel production and the Render static site)
-  'https://derivion-lms.vercel.app',
-  'https://derivion-lms-1.onrender.com',
   ...(process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',').map((s) => s.trim()).filter(Boolean) : []),
   ...(isProd ? [] : ['http://localhost:3000', 'http://127.0.0.1:3000']),
 ]);
@@ -105,6 +105,10 @@ const createApp = (limiters) => {
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 
+  // Gzip JSON/CSV responses over 1 KB (course lists, dashboards and exports shrink 4-8x on the wire).
+  // PDFs, spreadsheets and redirects are not compressible and pass through untouched.
+  app.use(compression({ threshold: 1024 }));
+
   app.use(cors({
     origin: (origin, callback) => {
       if (!origin || allowedOrigins.has(origin)) return callback(null, true);
@@ -147,6 +151,8 @@ const createApp = (limiters) => {
 
   app.use(morgan(isProd ? 'combined' : 'dev', {
     stream: { write: (line) => logger.info(line.trim()) },
+    // Uptime probes are high-volume noise; a failing health check is still logged
+    skip: (req, res) => req.path === '/api/health' && res.statusCode < 400,
   }));
 
   // Uploads may legitimately take a long time; everything else gets a request timeout

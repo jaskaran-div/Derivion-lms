@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { mentorAPI, coursesAPI } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/visibleInterval";
 import { Video, Calendar, Clock, User, ExternalLink, PlayCircle, Plus, Edit2, Trash2, Radio, BookOpen } from "lucide-react";
 
 type Status = "LIVE" | "UPCOMING" | "PAST";
@@ -98,8 +99,7 @@ export default function MentorSessions({ canManage = false }: { canManage?: bool
 
   useEffect(() => {
     load(true);
-    const t = setInterval(() => load(), 60000); // keep live/upcoming status fresh
-    return () => clearInterval(t);
+    return setVisibleInterval(() => load(), 60000); // keep live/upcoming status fresh
   }, [load]);
 
   const openCreate = () => {

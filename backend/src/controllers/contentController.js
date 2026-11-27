@@ -1,4 +1,5 @@
 const prisma = require('../config/database');
+const cache = require('../config/cache');
 const { getActiveEnrollment, recomputeCourseProgress } = require('../services/progress');
 const { logActivity } = require('./auditController');
 const {
@@ -8,6 +9,17 @@ const {
 } = require('../config/aws');
 
 const PART_SIZE = 8 * 1024 * 1024;
+const LAST_ACCESS_REFRESH_MS = 5 * 60 * 1000;
+
+// What progress tracking needs to know about a lesson. Cached under "courses:", which the course router
+// clears after every successful admin change to courses, sections or lessons.
+const lessonMetaKey = (id) => `courses:lesson-meta:${id}`;
+const loadLessonMeta = async (id) => (await cache.wrap(lessonMetaKey(id), 120, async () => (
+  await prisma.content.findUnique({
+    where: { id },
+    select: { id: true, type: true, duration: true, isPublished: true, section: { select: { courseId: true, isPublished: true } } },
+  })
+) || false)) || null;
 
 // POST /api/admin/courses/:courseId/sections
 const createSection = async (req, res) => {
@@ -471,16 +483,17 @@ const updateProgress = async (req, res) => {
     const lastPosition = Number.isFinite(Number(req.body.lastPosition)) ? Math.max(0, Math.floor(Number(req.body.lastPosition))) : undefined;
     const isCompleted = req.body.isCompleted;
 
-    const content = await prisma.content.findUnique({
-      where: { id },
-      select: { id: true, type: true, duration: true, isPublished: true, section: { select: { courseId: true, isPublished: true } } },
-    });
+    const content = await loadLessonMeta(id);
     if (!content || !content.isPublished || !content.section.isPublished) {
       return res.status(404).json({ success: false, message: 'Content not found.' });
     }
     const courseId = content.section.courseId;
 
-    const enrollment = await getActiveEnrollment(req.user.id, courseId);
+    // Independent reads: one round trip instead of two
+    const [enrollment, existing] = await Promise.all([
+      getActiveEnrollment(req.user.id, courseId),
+      prisma.contentProgress.findUnique({ where: { userId_contentId: { userId: req.user.id, contentId: id } } }),
+    ]);
     if (!enrollment) {
       return res.status(403).json({ success: false, message: 'Enroll in this course to track progress.' });
     }
@@ -489,15 +502,19 @@ const updateProgress = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Pass the quiz to complete this lesson.' });
     }
 
-    const existing = await prisma.contentProgress.findUnique({
-      where: { userId_contentId: { userId: req.user.id, contentId: id } },
-    });
-
     // Never decrement watchedSeconds, and never beyond the lesson length
     const cap = content.duration && content.duration > 0 ? content.duration : Number.MAX_SAFE_INTEGER;
     const newWatched = watchedSeconds !== undefined ? Math.min(cap, Math.max(watchedSeconds, existing?.watchedSeconds || 0)) : undefined;
 
-    const progress = await prisma.contentProgress.upsert({
+    // "Last active" is shown to staff at minute granularity: refresh it at most every few minutes,
+    // not on every 30-second heartbeat, and alongside the progress write rather than after it
+    const touchEnrollment = () => {
+      const last = enrollment.lastAccessedAt ? new Date(enrollment.lastAccessedAt).getTime() : 0;
+      if (Date.now() - last < LAST_ACCESS_REFRESH_MS) return null;
+      return prisma.enrollment.update({ where: { id: enrollment.id }, data: { lastAccessedAt: new Date() } });
+    };
+
+    const upsert = prisma.contentProgress.upsert({
       where: { userId_contentId: { userId: req.user.id, contentId: id } },
       update: {
         ...(newWatched !== undefined && { watchedSeconds: newWatched }),
@@ -515,11 +532,11 @@ const updateProgress = async (req, res) => {
       },
     });
 
-    // Completion state changed → recompute course progress (may complete the course and issue the certificate)
+    // Completion state changed → recompute course progress (may complete the course and issue the certificate;
+    // it also refreshes lastAccessedAt)
     const completionChanged = isCompleted !== undefined && Boolean(existing?.isCompleted) !== (isCompleted === true);
-    const course = completionChanged
-      ? await recomputeCourseProgress(req.user.id, courseId)
-      : (await prisma.enrollment.update({ where: { id: enrollment.id }, data: { lastAccessedAt: new Date() } }), null);
+    const [progress] = await Promise.all([upsert, completionChanged ? null : touchEnrollment()]);
+    const course = completionChanged ? await recomputeCourseProgress(req.user.id, courseId) : null;
     if (completionChanged) {
       logActivity(req, isCompleted === true ? 'LESSON_COMPLETED' : 'LESSON_UNMARKED', {
         targetId: id, targetType: 'content', type: content.type, courseId,
@@ -558,6 +575,8 @@ const syncContentDuration = async (req, res) => {
       where: { id },
       data: { duration: Math.round(Number(duration)) },
     });
+    // This route is outside /admin, so the router's cache clearing does not run: drop the cached length here
+    cache.del(lessonMetaKey(id));
     if (content.section?.courseId) {
       await updateCourseStats(content.section.courseId);
     }

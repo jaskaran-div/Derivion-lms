@@ -13,6 +13,7 @@ const { Upload } = require('@aws-sdk/lib-storage');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { v4: uuidv4 } = require('uuid');
 const path = require('path');
+const crypto = require('crypto');
 const fs = require('fs');
 
 /**
@@ -247,12 +248,67 @@ const deleteFromS3 = async (key) => {
 };
 
 /**
- * Get a presigned download URL (for private content)
+ * Signed URLs are issued per time window rather than per request: everyone asking for the same file in the
+ * same window gets the identical URL, so browsers (and CloudFront) can reuse what they already downloaded
+ * instead of fetching the bytes again under a new URL. A URL is always valid for at least `expiresIn`.
+ */
+const signingWindow = (expiresIn) => {
+  const windowMs = Math.max(60, Math.floor(expiresIn / 2)) * 1000;
+  const start = Math.floor(Date.now() / windowMs) * windowMs;
+  return { start, expiresAt: start + windowMs + expiresIn * 1000 };
+};
+
+/**
+ * Private content through CloudFront (optional). Set CLOUDFRONT_DOMAIN, CLOUDFRONT_KEY_PAIR_ID and
+ * CLOUDFRONT_PRIVATE_KEY_PATH (PEM file) or CLOUDFRONT_PRIVATE_KEY (PEM; "\n" escapes allowed) once the distribution reads the bucket through Origin
+ * Access Control and its behaviour requires signed URLs from that key's trusted key group. Without them
+ * private files are served by S3 presigned URLs, as before.
+ */
+let cachedSigningPem;
+const readSigningPem = () => {
+  if (cachedSigningPem !== undefined) return cachedSigningPem;
+  const inline = process.env.CLOUDFRONT_PRIVATE_KEY;
+  const file = process.env.CLOUDFRONT_PRIVATE_KEY_PATH;
+  try {
+    cachedSigningPem = inline ? inline.replace(/\\n/g, '\n') : file ? fs.readFileSync(file, 'utf8') : null;
+  } catch (err) {
+    console.warn(`[Storage] Cannot read CLOUDFRONT_PRIVATE_KEY_PATH (${err.message}); private files use S3 signed URLs.`);
+    cachedSigningPem = null;
+  }
+  return cachedSigningPem;
+};
+const cloudFrontSigningKey = () => {
+  const keyPairId = process.env.CLOUDFRONT_KEY_PAIR_ID;
+  if (!isCloudFrontConfigured() || !keyPairId || keyPairId.startsWith('your')) return null;
+  const privateKey = readSigningPem();
+  return privateKey ? { keyPairId, privateKey } : null;
+};
+const isCloudFrontSigningConfigured = () => Boolean(cloudFrontSigningKey());
+
+// CloudFront "canned policy" signed URL (RSA-SHA1 over the policy, CloudFront's URL-safe base64)
+const signCloudFrontUrl = (url, expiresAtMs, { keyPairId, privateKey }) => {
+  const expires = Math.floor(expiresAtMs / 1000);
+  const policy = JSON.stringify({ Statement: [{ Resource: url, Condition: { DateLessThan: { 'AWS:EpochTime': expires } } }] });
+  const signature = crypto.createSign('RSA-SHA1').update(policy).sign(privateKey, 'base64')
+    .replace(/\+/g, '-').replace(/=/g, '_').replace(/\//g, '~');
+  return `${url}${url.includes('?') ? '&' : '?'}Expires=${expires}&Signature=${signature}&Key-Pair-Id=${keyPairId}`;
+};
+
+const encodeKeyPath = (key) => key.split('/').map(encodeURIComponent).join('/');
+
+/**
+ * Get a time-limited download URL (for private content)
  */
 const getPresignedDownloadUrl = async (key, expiresIn = 3600) => {
   if (!key || key.startsWith('local://')) {
     const rel = (key || '').replace('local://', '');
     return `${getBackendBaseUrl()}/uploads/${rel}`;
+  }
+
+  const { start, expiresAt } = signingWindow(expiresIn);
+  const cfKey = cloudFrontSigningKey();
+  if (cfKey) {
+    return signCloudFrontUrl(`https://${CLOUDFRONT_DOMAIN}/${encodeKeyPath(key)}`, expiresAt, cfKey);
   }
 
   if (!isAwsConfigured()) {
@@ -262,7 +318,7 @@ const getPresignedDownloadUrl = async (key, expiresIn = 3600) => {
   return getSignedUrl(
     s3,
     new GetObjectCommand({ Bucket: BUCKET(), Key: key, ResponseContentDisposition: 'inline' }),
-    { expiresIn }
+    { expiresIn: Math.round((expiresAt - start) / 1000), signingDate: new Date(start) }
   );
 };
 
@@ -291,6 +347,8 @@ module.exports = {
   uploadToS3,
   deleteFromS3,
   getPresignedDownloadUrl,
+  isCloudFrontSigningConfigured,
+  signCloudFrontUrl,
   ensureBucketCors,
   createMultipartUpload,
   getUploadPartUrl,
