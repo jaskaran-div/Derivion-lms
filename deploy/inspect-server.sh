@@ -81,7 +81,7 @@ section "KERNEL / NETWORK LIMITS"
 echo "ulimit -n (this shell): $(ulimit -n)"
 sysctl net.core.somaxconn net.ipv4.tcp_max_syn_backlog net.ipv4.ip_local_port_range 2>/dev/null
 ss -s | head -8
-echo "--- listening ports"; ss -ltnp 2>/dev/null | awk 'NR==1 || /:(80|443|3000|3001|5000|5001|6379|5432)\b/' | sed -E 's/users:.*//'
+echo "--- listening ports"; ss -ltnp 2>/dev/null | awk 'NR==1 || /:(80|443|3000|3001|5000|5001|6379|5432)[^0-9]/' | sed -E 's/users:.*//'
 
 section "LMS APP"
 if [ -d "$APP_DIR" ]; then
