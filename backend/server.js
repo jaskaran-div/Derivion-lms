@@ -207,11 +207,15 @@ const start = async () => {
   const app = createApp(buildLimiters(redis));
 
   const PORT = process.env.PORT || 5000;
-  const server = app.listen(PORT, () => {
-    logger.info(`Derivion Learning Hub API listening on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+  // LISTEN_HOST=127.0.0.1 in production: only nginx and local services (on this host) can reach the API.
+  // Unset: all interfaces, as before (local development).
+  const HOST = process.env.LISTEN_HOST || undefined;
+  const onListening = () => {
+    logger.info(`Derivion Learning Hub API listening on ${HOST || 'all interfaces'}, port ${PORT} (${process.env.NODE_ENV || 'development'})`);
     ensureBucketCors();
     startCleanupScheduler();
-  });
+  };
+  const server = HOST ? app.listen(PORT, HOST, onListening) : app.listen(PORT, onListening);
 
   // Slow-client protection; long uploads opt out per request above
   server.headersTimeout = 65 * 1000;
