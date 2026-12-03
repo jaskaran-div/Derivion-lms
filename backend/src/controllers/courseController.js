@@ -1,6 +1,7 @@
 const prisma = require('../config/database');
 const cache = require('../config/cache');
-const { uploadToS3, generateS3Key, getCloudFrontUrl, getPublicMediaUrl, deleteFromS3, isAwsConfigured, createMultipartUpload, getUploadPartUrl, completeMultipartUpload, abortMultipartUpload } = require('../config/aws');
+const { uploadToS3, generateS3Key, getCloudFrontUrl, getPublicMediaUrl, deleteFromS3, isAwsConfigured, createMultipartUpload, getUploadPartUrl, abortMultipartUpload } = require('../config/aws');
+const { completeUploadOnce, UploadCompletionError, validParts } = require('../services/multipartCompletion');
 
 const { sendCSV, isoDate } = require('../utils/csv');
 const { isPlaceholderEmail } = require('../utils/credentials');
@@ -480,30 +481,35 @@ const initPreviewMultipart = async (req, res) => {
       data: { mode: 'direct', uploadId, key, partSize: PREVIEW_PART_SIZE, partUrls, cloudFrontUrl: getCloudFrontUrl(key) },
     });
   } catch (error) {
+    // No fallback to sending the file through this server (see initContentMultipart)
     console.error('Init preview multipart error:', error);
-    res.json({ success: true, data: { mode: 'proxy' } });
+    res.status(503).json({ success: false, message: 'Could not start the upload. Please try again.' });
   }
 };
 
+// Safe to repeat, like completeContentMultipart
 const completePreviewMultipart = async (req, res) => {
   try {
     const { id } = req.params;
-    const { uploadId, key, parts } = req.body;
+    const { uploadId, key, parts, fileSize } = req.body;
     // Only this course's preview folder (the key came from init above)
-    if (typeof key !== 'string' || !key.startsWith(`courses/${id}/preview/`) || !uploadId || !Array.isArray(parts) || parts.length === 0) {
+    if (typeof key !== 'string' || !key.startsWith(`courses/${id}/preview/`) || !uploadId || !validParts(parts)) {
       return res.status(400).json({ success: false, message: 'Missing or invalid upload data.' });
     }
-    const { s3Key } = await completeMultipartUpload(
-      key,
-      uploadId,
-      parts.map((p) => ({ ETag: p.ETag, PartNumber: p.PartNumber }))
-    );
     // The bucket is private: store the /api/media URL (or CloudFront URL), as the single-request upload does,
     // not the raw S3 URL, which browsers cannot open
-    const previewVideo = getPublicMediaUrl(s3Key);
+    const previewVideo = getPublicMediaUrl(key);
+    const course = await prisma.course.findUnique({ where: { id }, select: { previewVideo: true } });
+    if (!course) return res.status(404).json({ success: false, message: 'Course not found.' });
+    if (course.previewVideo === previewVideo) return res.json({ success: true, data: { previewVideo } });
+
+    await completeUploadOnce({ key, uploadId, parts, expectedSize: fileSize });
     await prisma.course.update({ where: { id }, data: { previewVideo } });
     res.json({ success: true, data: { previewVideo } });
   } catch (error) {
+    if (error instanceof UploadCompletionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Complete preview multipart error:', error);
     res.status(500).json({ success: false, message: 'Failed to complete preview upload.' });
   }

@@ -3,6 +3,7 @@ const {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
   PutBucketCorsCommand,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -214,6 +215,17 @@ const completeMultipartUpload = async (key, uploadId, parts) => {
   };
 };
 
+// Size of a stored object in bytes, or null if there is no object at that key
+const getObjectSize = async (key) => {
+  try {
+    const head = await s3.send(new HeadObjectCommand({ Bucket: BUCKET(), Key: key }));
+    return head.ContentLength ?? null;
+  } catch (err) {
+    if (err?.name === 'NotFound' || err?.$metadata?.httpStatusCode === 404) return null;
+    throw err;
+  }
+};
+
 const abortMultipartUpload = async (key, uploadId) => {
   try {
     await s3.send(new AbortMultipartUploadCommand({ Bucket: BUCKET(), Key: key, UploadId: uploadId }));
@@ -354,4 +366,5 @@ module.exports = {
   getUploadPartUrl,
   completeMultipartUpload,
   abortMultipartUpload,
+  getObjectSize,
 };

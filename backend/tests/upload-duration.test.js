@@ -41,7 +41,7 @@ const complete = async (duration) => {
   const res = response();
   await completeContentMultipart({
     params: { id: 'v1' },
-    body: { uploadId: 'upload-1', key: 'courses/videos/new.mp4', parts: [{ ETag: '"a"', PartNumber: 1 }], fileSize: 1000, mimeType: 'video/mp4', duration },
+    body: { uploadId: 'upload-1', key: db.content.type === 'VIDEO' ? 'courses/videos/new.mp4' : 'courses/documents/new.pdf', parts: [{ ETag: '"a"', PartNumber: 1 }], fileSize: 1000, mimeType: 'video/mp4', duration },
   }, res);
   return res;
 };

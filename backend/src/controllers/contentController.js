@@ -4,9 +4,10 @@ const { getActiveEnrollment, recomputeCourseProgress } = require('../services/pr
 const { logActivity } = require('./auditController');
 const {
   uploadToS3, generateS3Key, deleteFromS3, getPresignedUploadUrl, getPresignedDownloadUrl,
-  isAwsConfigured, createMultipartUpload, getUploadPartUrl, completeMultipartUpload, abortMultipartUpload,
+  isAwsConfigured, createMultipartUpload, getUploadPartUrl, abortMultipartUpload,
   getCloudFrontUrl,
 } = require('../config/aws');
+const { completeUploadOnce, UploadCompletionError, validParts } = require('../services/multipartCompletion');
 
 const PART_SIZE = 8 * 1024 * 1024;
 const LAST_ACCESS_REFRESH_MS = 5 * 60 * 1000;
@@ -278,6 +279,7 @@ const parseUploadDuration = (value) => {
 };
 
 const persistContentFile = async (id, { s3Key, cloudFrontUrl, fileSize, mimeType, duration }) => {
+  // Read again (not reused from before the upload finished): a parallel request may have saved it meanwhile
   const content = await prisma.content.findUnique({ where: { id } });
   if (!content) {
     await deleteFromS3(s3Key).catch(() => {});
@@ -345,24 +347,35 @@ const initContentMultipart = async (req, res) => {
       },
     });
   } catch (error) {
+    // No fallback to sending the file through this server ("proxy" is only for setups without S3): it would
+    // hold the whole video in memory, and nginx refuses bodies over 50 MB anyway
     console.error('Init multipart error:', error);
-    res.json({ success: true, data: { mode: 'proxy' } });
+    res.status(503).json({ success: false, message: 'Could not start the upload. Please try again.' });
   }
 };
 
+// Videos and documents are uploaded to their own folder; a completion request may only name a key there
+const uploadFolder = (content) => `courses/${content.type === 'VIDEO' ? 'videos' : 'documents'}/`;
+
+// Safe to repeat: the browser retries this when it fails or its answer is lost (see services/multipartCompletion)
 const completeContentMultipart = async (req, res) => {
   try {
     const { id } = req.params;
     const { uploadId, key, parts, fileSize, mimeType, duration } = req.body;
-    if (!uploadId || !key || !Array.isArray(parts) || parts.length === 0) {
+    if (!uploadId || typeof key !== 'string' || !validParts(parts)) {
       return res.status(400).json({ success: false, message: 'Missing multipart completion data.' });
     }
+    const content = await prisma.content.findUnique({ where: { id } });
+    if (!content) return res.status(404).json({ success: false, message: 'Content not found.' });
+    if (!key.startsWith(uploadFolder(content))) {
+      return res.status(400).json({ success: false, message: 'Missing multipart completion data.' });
+    }
+    // A repeat of a completion that was already saved: answer as before, touch nothing
+    if (content.s3Key === key) {
+      return res.json({ success: true, data: { ...content, cloudFrontUrl: getCloudFrontUrl(key) } });
+    }
 
-    const { cloudFrontUrl, s3Key } = await completeMultipartUpload(
-      key,
-      uploadId,
-      parts.map((p) => ({ ETag: p.ETag, PartNumber: p.PartNumber }))
-    );
+    const { cloudFrontUrl, s3Key } = await completeUploadOnce({ key, uploadId, parts, expectedSize: fileSize });
 
     const updated = await persistContentFile(id, { s3Key, cloudFrontUrl, fileSize, mimeType, duration });
     if (!updated) {
@@ -370,6 +383,9 @@ const completeContentMultipart = async (req, res) => {
     }
     res.json({ success: true, data: { ...updated, cloudFrontUrl } });
   } catch (error) {
+    if (error instanceof UploadCompletionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Complete multipart error:', error);
     res.status(500).json({ success: false, message: 'Failed to complete upload.' });
   }

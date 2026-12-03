@@ -1,5 +1,10 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 import type { VideoMeta } from "./videoMeta";
+import { UploadError, uploadFileDirectOrProxy } from "./multipartUpload";
+
+// The default (no timeout) would let a completion request on a dead connection hang forever instead of being
+// retried; S3 assembles even large files well within this
+const COMPLETE_TIMEOUT_MS = 2 * 60 * 1000;
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
 
@@ -103,6 +108,7 @@ export const clearAuth = () => {
 // Message from an API error, with a fallback
 export const apiErrorMessage = (err: unknown, fallback: string): string => {
   if (axios.isAxiosError<{ message?: string }>(err)) return err.response?.data?.message || fallback;
+  if (err instanceof UploadError) return err.message;
   return fallback;
 };
 
@@ -193,7 +199,7 @@ export const coursesAPI = {
           fileSize: file.size,
         }),
       complete: (payload) =>
-        api.post(`/courses/admin/${id}/preview-video/multipart/complete`, payload),
+        api.post(`/courses/admin/${id}/preview-video/multipart/complete`, { ...payload, fileSize: file.size }, { timeout: COMPLETE_TIMEOUT_MS }),
       abort: (payload) =>
         api.post(`/courses/admin/${id}/preview-video/multipart/abort`, payload),
       proxy: () => {
@@ -247,7 +253,7 @@ export const coursesAPI = {
           fileSize: file.size,
           mimeType: file.type || "video/mp4",
           duration: (await meta)?.duration,
-        }),
+        }, { timeout: COMPLETE_TIMEOUT_MS }),
       abort: (payload) =>
         api.post(`/courses/admin/contents/${id}/multipart/abort`, payload),
       proxy: async () => {
@@ -570,85 +576,5 @@ export const certificateAPI = {
   verify: (id: string) => api.get(`/courses/verify/${id}`),
 };
 
-
-type DirectInit = {
-  mode: "direct" | "proxy";
-  uploadId?: string;
-  key?: string;
-  partSize?: number;
-  partUrls?: string[];
-};
-
-async function uploadParts(
-  file: File,
-  partSize: number,
-  partUrls: string[],
-  onProgress?: (p: number) => void
-) {
-  const parts: { ETag: string; PartNumber: number }[] = new Array(partUrls.length);
-  let uploaded = 0;
-  const concurrency = 4;
-  let next = 0;
-
-  const worker = async () => {
-    while (next < partUrls.length) {
-      const index = next++;
-      const start = index * partSize;
-      const end = Math.min(start + partSize, file.size);
-      const blob = file.slice(start, end);
-      const res = await fetch(partUrls[index], { method: "PUT", body: blob });
-      if (!res.ok) {
-        throw new Error(`S3 part ${index + 1} failed (${res.status})`);
-      }
-      const etag = res.headers.get("ETag") || res.headers.get("etag");
-      if (!etag) throw new Error("S3 did not return an ETag. Check bucket CORS ExposeHeaders.");
-      parts[index] = { ETag: etag, PartNumber: index + 1 };
-      uploaded += blob.size;
-      if (onProgress) onProgress(Math.min(96, Math.round((uploaded / file.size) * 96)));
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, partUrls.length) }, () => worker()));
-  return parts;
-}
-
-async function uploadFileDirectOrProxy({
-  file,
-  onProgress,
-  init,
-  complete,
-  abort,
-  proxy,
-}: {
-  file: File;
-  onProgress?: (p: number) => void;
-  init: () => Promise<{ data: { data: DirectInit } }>;
-  complete: (payload: { uploadId: string; key: string; parts: { ETag: string; PartNumber: number }[] }) => Promise<unknown>;
-  abort: (payload: { uploadId: string; key: string }) => Promise<unknown>;
-  proxy: () => Promise<unknown>;
-}) {
-  const started = await init();
-  const info = started.data.data;
-  if (info.mode !== "direct" || !info.uploadId || !info.key || !info.partUrls?.length) {
-    const result = await proxy();
-    onProgress?.(100);
-    return result;
-  }
-
-  try {
-    onProgress?.(1);
-    const parts = await uploadParts(file, info.partSize || 8 * 1024 * 1024, info.partUrls, onProgress);
-    onProgress?.(98);
-    const result = await complete({ uploadId: info.uploadId, key: info.key, parts });
-    onProgress?.(100);
-    return result;
-  } catch {
-    await abort({ uploadId: info.uploadId, key: info.key }).catch(() => {});
-    onProgress?.(5);
-    const result = await proxy();
-    onProgress?.(100);
-    return result;
-  }
-}
 
 export default api;
