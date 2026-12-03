@@ -1,8 +1,12 @@
 # Phase 2: plan, findings and prepared changes (3 Dec 2026)
 
-**Nothing in this document has been applied to production.** Every server change below waits for your explicit
-approval: nginx, port bindings, systemd, the update timer, and any deploy. PM2 clustering is deferred, and the
-Operations app's PM2 processes are untouched.
+**Status (3 Dec, 09:49–09:54 UTC):**
+
+- **Applied with your approval:** the nginx change (section 1), the frontend 127.0.0.1 binding (section 2), and
+  security updates moved to 03:00 IST (section 4). Results and rollbacks are in `docs/DEPLOY-PHASE-1-2.md`, section 6.
+- **Not applied:** the backend 127.0.0.1 binding, which waits for the code deploy.
+- **Not deployed:** the application code; see `docs/DEPLOY-PHASE-1-2.md`.
+- PM2 clustering is deferred, and the Operations app's PM2 processes are untouched.
 
 ## 0. Production state
 
