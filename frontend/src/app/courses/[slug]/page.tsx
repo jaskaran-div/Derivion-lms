@@ -18,6 +18,7 @@ import { formatDuration, formatRelativeTime } from "@/components/course/format";
 import type { Content, Course } from "@/components/course/types";
 import { apiErrorMessage, coursesAPI, learnerAPI, sheetsAPI, type CourseSheet } from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
+import { useBusy } from "@/lib/useBusy";
 
 // How often watch position is reported to the server while a video plays
 const PROGRESS_INTERVAL_SECONDS = 30;
@@ -43,6 +44,8 @@ export default function CourseDetailPage() {
   // Course sheets (e.g. a daily diary) the enrolled learner fills in
   const [sheets, setSheets] = useState<CourseSheet[]>([]);
   const [bookmarked, setBookmarked] = useState(false);
+  // Bookmarking flips at once (optimistic); a second click while the first is saving is ignored
+  const { run } = useBusy();
   const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
   const [currentTime, setCurrentTime] = useState(0);
   const lastReported = useRef<{ id: string; sec: number }>({ id: "", sec: 0 });
@@ -185,19 +188,21 @@ export default function CourseDetailPage() {
     }
   };
 
-  const toggleBookmark = async () => {
+  const toggleBookmark = () => {
     if (!course) return;
     if (!isAuthenticated) return goToLogin();
-    const before = bookmarked;
-    setBookmarked(!before);
-    try {
-      const res = await learnerAPI.toggleBookmark(course.id);
-      setBookmarked(res.data.data.bookmarked);
-      toast.success(res.data.data.bookmarked ? "Saved to your courses" : "Removed from saved courses");
-    } catch {
-      setBookmarked(before);
-      toast.error("Could not update bookmark.");
-    }
+    return run("bookmark", async () => {
+      const before = bookmarked;
+      setBookmarked(!before);
+      try {
+        const res = await learnerAPI.toggleBookmark(course.id);
+        setBookmarked(res.data.data.bookmarked);
+        toast.success(res.data.data.bookmarked ? "Saved to your courses" : "Removed from saved courses");
+      } catch {
+        setBookmarked(before);
+        toast.error("Could not update bookmark.");
+      }
+    });
   };
 
   if (loading) {

@@ -1382,6 +1382,74 @@ tbody tr:hover td {
 }
 
 /* ========================
+   LOADING PRIMITIVES (components/ui)
+======================== */
+.ui-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.9;
+  animation: spin 0.7s linear infinite;
+}
+
+/* LoadingButton: the label keeps its space (so the button never changes size) while a spinner covers it */
+.btn-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+.is-loading {
+  position: relative;
+}
+.is-loading > .btn-label {
+  visibility: hidden;
+}
+.btn-spinner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* A busy button is disabled but should not look greyed-out like an unavailable one */
+.btn.is-loading:disabled {
+  opacity: 0.85;
+  cursor: progress;
+}
+
+/* Thin bar at the top while moving between pages */
+.route-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0;
+  opacity: 0;
+  z-index: 10000;
+  pointer-events: none;
+  background: linear-gradient(90deg, #8b5cf6, var(--primary));
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.55);
+  border-radius: 0 3px 3px 0;
+  transition: width 0.25s ease, opacity 0.3s ease;
+}
+
+/* Before the app starts in the browser: brand + spinner instead of a blank page */
+.page-loader {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: var(--bg-card);
+  opacity: 0;
+  animation: fadeIn 0.3s ease 0.15s forwards;
+}
+
+/* ========================
    EMPTY STATE
 ======================== */
 .empty-state {

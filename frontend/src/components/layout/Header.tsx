@@ -7,6 +7,13 @@ import { useAuthStore } from "@/store/authStore";
 import { displayLogin, usersAPI } from "@/lib/api";
 import Link from "next/link";
 import { useNow } from "@/lib/useNow";
+import { peekShared, setShared, sharedFetch } from "@/lib/sharedFetch";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
+
+// Every page renders its own header: reuse the list fetched in the last few seconds instead of
+// requesting it again on each navigation
+const NOTIFICATIONS_FRESH_MS = 15_000;
 
 interface HeaderProps {
   title?: string;
@@ -27,7 +34,16 @@ export default function Header({ title, onMobileMenuToggle }: HeaderProps) {
   const now = useNow();
   const router = useRouter();
   const { user } = useAuthStore();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const notifKey = `header:notifications:${user?.id ?? ""}`;
+  const [notifications, setNotificationsState] = useState<Notification[]>(() => peekShared<Notification[]>(notifKey) ?? []);
+  // Local changes (read, deleted) are kept for the next page's header too
+  const setNotifications = (update: (prev: Notification[]) => Notification[]) =>
+    setNotificationsState((prev) => {
+      const next = update(prev);
+      setShared(notifKey, next);
+      return next;
+    });
+  const { run, isBusy } = useBusy();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -50,21 +66,20 @@ export default function Header({ title, onMobileMenuToggle }: HeaderProps) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const fetchNotifications = () =>
-    usersAPI.getNotifications()
-      .then(({ data }) => setNotifications(data.data))
-      .catch(() => {});
-
   useEffect(() => {
-    fetchNotifications();
-  }, []);
+    if (!user?.id) return;
+    sharedFetch(notifKey, NOTIFICATIONS_FRESH_MS, () => usersAPI.getNotifications().then(({ data }) => data.data as Notification[]))
+      .then(setNotificationsState)
+      .catch(() => {});
+  }, [notifKey, user?.id]);
 
-  const markAllRead = async () => {
-    try {
-      await usersAPI.markAllRead();
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    } catch {}
-  };
+  const markAllRead = () =>
+    run("mark-all-read", async () => {
+      try {
+        await usersAPI.markAllRead();
+        setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      } catch {}
+    });
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,8 +214,9 @@ export default function Header({ title, onMobileMenuToggle }: HeaderProps) {
               </div>
 
               {unreadCount > 0 && (
-                <button
+                <LoadingButton
                   onClick={markAllRead}
+                  loading={isBusy("mark-all-read")}
                   style={{
                     fontSize: 12,
                     color: "var(--primary)",
@@ -219,7 +235,7 @@ export default function Header({ title, onMobileMenuToggle }: HeaderProps) {
                   onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                 >
                   <CheckCheck size={14} /> Mark all read
-                </button>
+                </LoadingButton>
               )}
             </div>
 

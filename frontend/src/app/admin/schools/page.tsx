@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { schoolsAPI, apiErrorMessage, downloadBlob } from "@/lib/api";
 import {
   Building2, Plus, Search, Users, BookOpen, ChevronRight, MapPin, Phone, Mail, Layers, Edit, Trash2, CheckCircle, XCircle, Download, GraduationCap,
 } from "lucide-react";
 import Link from "next/link";
 import toast from "react-hot-toast";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface School {
   id: string;
@@ -27,7 +30,9 @@ interface School {
 export default function SchoolsManagementPage() {
   const [schools, setSchools] = useState<School[]>([]);
   const [loading, setLoading] = useState(true);
+  const { run, isBusy } = useBusy();
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [showModal, setShowModal] = useState(false);
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
   const [total, setTotal] = useState(0);
@@ -55,7 +60,7 @@ export default function SchoolsManagementPage() {
 
 
   const loadSchools = () => {
-    return schoolsAPI.list({ search: search || undefined, limit: 50 })
+    return schoolsAPI.list({ search: debouncedSearch || undefined, limit: 50 })
       .then((res) => {
         setSchools(res.data.data.schools);
         setTotal(res.data.data.pagination.total);
@@ -68,7 +73,7 @@ export default function SchoolsManagementPage() {
       });
   };
 
-  useEffect(() => { loadSchools(); }, [search]);
+  useEffect(() => { loadSchools(); }, [debouncedSearch]);
 
   const openCreate = () => {
     setEditingSchool(null);
@@ -110,12 +115,16 @@ export default function SchoolsManagementPage() {
     }
   };
 
-  const handleDeactivate = async (id: string) => {
+  const handleDeactivate = (id: string) => {
     if (!confirm("Deactivate this school? It will be hidden but not deleted.")) return;
-    try {
-      await schoolsAPI.delete(id);
-      loadSchools();
-    } catch {}
+    return run(`deactivate:${id}`, async () => {
+      try {
+        await schoolsAPI.delete(id);
+        await loadSchools();
+      } catch {
+        toast.error("Failed to deactivate school.");
+      }
+    });
   };
 
   return (
@@ -221,13 +230,13 @@ export default function SchoolsManagementPage() {
                     <button className="school-action-btn" onClick={() => openEdit(school)} title="Edit">
                       <Edit size={15} />
                     </button>
-                    <button
+                    <LoadingButton loading={isBusy(`deactivate:${school.id}`)}
                       className="school-action-btn school-action-danger"
                       onClick={() => handleDeactivate(school.id)}
                       title="Deactivate"
                     >
                       <Trash2 size={15} />
-                    </button>
+                    </LoadingButton>
                   </div>
                 </div>
 

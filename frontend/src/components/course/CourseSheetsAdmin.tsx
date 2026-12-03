@@ -5,11 +5,14 @@ import Link from "next/link";
 import toast from "react-hot-toast";
 import { Eye, EyeOff, FileSpreadsheet, Pencil, Plus, Trash2, Upload, Users } from "lucide-react";
 import { apiErrorMessage, sheetsAPI, type CourseSheet } from "@/lib/api";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 // Admin: sheet templates on a course. Each enrolled learner fills their own copy;
 // the header row of the uploaded Excel/CSV file becomes the columns.
 export default function CourseSheetsAdmin({ courseId }: { courseId: string }) {
   const [sheets, setSheets] = useState<CourseSheet[] | null>(null);
+  const { run, isBusy } = useBusy();
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -56,14 +59,16 @@ export default function CourseSheetsAdmin({ courseId }: { courseId: string }) {
     }
   };
 
-  const update = async (sheet: CourseSheet, fields: Parameters<typeof sheetsAPI.update>[1], newFile?: File, okMessage = "Sheet updated.") => {
-    try {
-      await sheetsAPI.update(sheet.id, fields, newFile);
-      toast.success(okMessage);
-      load();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to update the sheet."));
-    }
+  const update = (sheet: CourseSheet, fields: Parameters<typeof sheetsAPI.update>[1], newFile?: File, okMessage = "Sheet updated.") => {
+    return run(`update:${sheet.id}`, async () => {
+      try {
+        await sheetsAPI.update(sheet.id, fields, newFile);
+        toast.success(okMessage);
+        await load();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to update the sheet."));
+      }
+    });
   };
 
   const rename = (sheet: CourseSheet) => {
@@ -71,18 +76,20 @@ export default function CourseSheetsAdmin({ courseId }: { courseId: string }) {
     if (next && next.trim() && next.trim() !== sheet.title) update(sheet, { title: next.trim() }, undefined, "Sheet renamed.");
   };
 
-  const remove = async (sheet: CourseSheet) => {
+  const remove = (sheet: CourseSheet) => {
     const warning = sheet.rowCount
       ? `Delete "${sheet.title}"? This also deletes ${sheet.rowCount} row(s) learners have filled in. This cannot be undone.`
       : `Delete "${sheet.title}"?`;
     if (!confirm(warning)) return;
-    try {
-      await sheetsAPI.remove(sheet.id);
-      toast.success("Sheet deleted.");
-      load();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to delete the sheet."));
-    }
+    return run(`delete:${sheet.id}`, async () => {
+      try {
+        await sheetsAPI.remove(sheet.id);
+        toast.success("Sheet deleted.");
+        await load();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to delete the sheet."));
+      }
+    });
   };
 
   return (
@@ -160,17 +167,17 @@ export default function CourseSheetsAdmin({ courseId }: { courseId: string }) {
                   <button className="btn btn-ghost btn-icon btn-sm" onClick={() => rename(sheet)} title="Rename" aria-label={`Rename ${sheet.title}`}>
                     <Pencil size={13} />
                   </button>
-                  <button
+                  <LoadingButton loading={isBusy(`update:${sheet.id}`)}
                     className="btn btn-ghost btn-icon btn-sm"
                     onClick={() => update(sheet, { isPublished: !sheet.isPublished }, undefined, sheet.isPublished ? "Sheet hidden from learners." : "Sheet visible to learners.")}
                     title={sheet.isPublished ? "Hide from learners" : "Show to learners"}
                     aria-label={sheet.isPublished ? `Hide ${sheet.title}` : `Show ${sheet.title}`}
                   >
                     {sheet.isPublished ? <Eye size={13} color="var(--success)" /> : <EyeOff size={13} />}
-                  </button>
-                  <button className="btn btn-ghost btn-icon btn-sm" onClick={() => remove(sheet)} title="Delete" aria-label={`Delete ${sheet.title}`}>
+                  </LoadingButton>
+                  <LoadingButton loading={isBusy(`delete:${sheet.id}`)} className="btn btn-ghost btn-icon btn-sm" onClick={() => remove(sheet)} title="Delete" aria-label={`Delete ${sheet.title}`}>
                     <Trash2 size={13} color="var(--danger)" />
-                  </button>
+                  </LoadingButton>
                 </div>
               </div>
             ))}

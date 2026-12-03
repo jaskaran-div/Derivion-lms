@@ -5,6 +5,7 @@ import AppLayout from "@/components/layout/AppLayout";
 import { apiErrorMessage, usersAPI, displayLogin } from "@/lib/api";
 import toast from "react-hot-toast";
 import { CreditCard } from "lucide-react";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Payment {
   id: string;
@@ -188,9 +189,9 @@ Reason (optional):`, "");
                 </td>
                 <td>
                   {payment.status === "SUCCESS" && payment.razorpayPaymentId && (
-                    <button className="btn btn-secondary btn-sm" disabled={refunding === payment.id} onClick={() => handleRefund(payment)}>
+                    <LoadingButton className="btn btn-secondary btn-sm" loading={refunding === payment.id} onClick={() => handleRefund(payment)}>
                       {refunding === payment.id ? "Refunding…" : "Refund"}
-                    </button>
+                    </LoadingButton>
                   )}
                 </td>
               </tr>

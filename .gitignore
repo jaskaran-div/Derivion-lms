@@ -25,3 +25,6 @@
 **/yarn-debug.log*
 **/yarn-error.log*
 **/*.pem
+
+# Output of deploy/inspect-server.sh (shared by hand, never committed)
+server-inspection.txt

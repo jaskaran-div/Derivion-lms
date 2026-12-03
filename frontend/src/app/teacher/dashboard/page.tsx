@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import AppLayout from "@/components/layout/AppLayout";
+import ErrorState from "@/components/ui/ErrorState";
 import { mentorAPI, teacherAPI } from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
 import { GraduationCap, UserCheck, UserX, Plus, ChevronRight, ArrowUpRight, Video } from "lucide-react";
@@ -40,14 +41,38 @@ export default function TeacherDashboardPage() {
   } | null>(null);
   const [sessions, setSessions] = useState<MentorSession[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(() =>
+    teacherAPI.dashboard()
+      .then((res) => { setData(res.data.data); setFailed(false); })
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false)), []);
 
   useEffect(() => {
-    teacherAPI.dashboard().then((res) => setData(res.data.data)).finally(() => setLoading(false));
+    load();
     mentorAPI.list().then((res) => {
       const d = res.data.data;
       setSessions([...d.live, ...d.upcoming].slice(0, 3));
     }).catch(() => {});
-  }, []);
+  }, [load]);
+
+  if (failed && !data) {
+    return (
+      <AppLayout requiredRole="TEACHER">
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">
+              Hello, <strong style={{ fontWeight: 600 }}>{user?.firstName}</strong>
+            </h1>
+          </div>
+        </div>
+        <div className="card">
+          <ErrorState title="Couldn't load the dashboard" onRetry={load} />
+        </div>
+      </AppLayout>
+    );
+  }
 
   const total = data?.stats?.totalStudents ?? 0;
   const active = data?.stats?.activeStudents ?? 0;

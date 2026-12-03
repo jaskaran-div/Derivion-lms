@@ -5,6 +5,8 @@ import AppLayout from "@/components/layout/AppLayout";
 import { coursesAPI, apiErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Edit, Trash2, X, Tag } from "lucide-react";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Category {
   id: string;
@@ -19,6 +21,7 @@ interface Category {
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const { run, isBusy } = useBusy();
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [formData, setFormData] = useState({ name: "", description: "", icon: "" });
@@ -76,19 +79,21 @@ export default function CategoriesPage() {
     }
   };
 
-  const handleDelete = async (id: string, name: string, courseCount: number) => {
+  const handleDelete = (id: string, name: string, courseCount: number) => {
     if (courseCount > 0) {
       toast.error(`Cannot delete "${name}". It has ${courseCount} course(s). Move or delete them first.`);
       return;
     }
     if (!confirm(`Delete category "${name}"?`)) return;
-    try {
-      await coursesAPI.deleteCategory(id);
-      toast.success("Category deleted.");
-      fetchCategories();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to delete category."));
-    }
+    return run(`delete:${id}`, async () => {
+      try {
+        await coursesAPI.deleteCategory(id);
+        toast.success("Category deleted.");
+        await fetchCategories();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to delete category."));
+      }
+    });
   };
 
   const emojiOptions = ["📚", "💻", "🎨", "🧮", "🔬", "🎵", "🏃", "📷", "💼", "🌍", "🧠", "⚙️", "📊", "🎯", "✍️"];
@@ -229,13 +234,13 @@ export default function CategoriesPage() {
                   <button className="btn btn-ghost btn-icon btn-sm" onClick={() => openEdit(cat)}>
                     <Edit size={14} />
                   </button>
-                  <button
+                  <LoadingButton loading={isBusy(`delete:${cat.id}`)}
                     className="btn btn-ghost btn-icon btn-sm"
                     onClick={() => handleDelete(cat.id, cat.name, cat._count?.courses ?? 0)}
                     style={{ color: "var(--danger)" }}
                   >
                     <Trash2 size={14} />
-                  </button>
+                  </LoadingButton>
                 </div>
               </div>
               <h3 style={{ fontSize: 15, fontWeight: 700, color: "var(--gray-900)", marginBottom: 4 }}>

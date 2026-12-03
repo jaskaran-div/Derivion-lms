@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { activityAPI, usersAPI, type NavIndicators } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/visibleInterval";
+import { peekShared, sharedFetch } from "@/lib/sharedFetch";
 
 const POLL_MS = 45_000;
+// Each page mounts its own sidebar: a result this recent is reused instead of fetched again on every click
+const MOUNT_FRESH_MS = 15_000;
 
 // When the user last opened each menu page, kept per user in this browser
 const seenKey = (userId: string) => `lms:nav-seen:${userId}`;
@@ -45,18 +48,23 @@ const linkMatches = (link: string, href: string) =>
  * or a change there since the user last opened it. Opening a page clears its dot.
  */
 export function useNavIndicators(userId: string | undefined, pathname: string, hrefs: string[]) {
-  const [data, setData] = useState<NavIndicators | null>(null);
+  const sharedKey = `nav:indicators:${userId ?? ""}`;
+  const [data, setData] = useState<NavIndicators | null>(() => peekShared<NavIndicators>(sharedKey) ?? null);
   const [seen, setSeen] = useState<Record<string, number>>(() => initialSeen(userId, hrefs));
 
-  const load = useCallback(() => {
+  // maxAgeMs 0 = always ask the server (polling, and after marking items read)
+  const fetchIndicators = useCallback((maxAgeMs: number) => {
     if (!userId) return;
-    activityAPI.indicators().then((res) => setData(res.data.data)).catch(() => {});
-  }, [userId]);
+    sharedFetch(sharedKey, maxAgeMs, () => activityAPI.indicators().then((res) => res.data.data as NavIndicators))
+      .then(setData)
+      .catch(() => {});
+  }, [userId, sharedKey]);
+  const load = useCallback(() => fetchIndicators(0), [fetchIndicators]);
 
   useEffect(() => {
-    load();
+    fetchIndicators(MOUNT_FRESH_MS);
     return setVisibleInterval(load, POLL_MS);
-  }, [load, pathname]);
+  }, [fetchIndicators, load, pathname]);
 
   const activeHref = hrefs.find((h) => pathname === h || pathname.startsWith(`${h}/`));
 

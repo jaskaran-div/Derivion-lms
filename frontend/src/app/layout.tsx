@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Outfit } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "react-hot-toast";
 import ClientErrorReporter from "@/components/ClientErrorReporter";
+import RouteProgress from "@/components/layout/RouteProgress";
 
 
 export const metadata: Metadata = {
@@ -36,6 +38,10 @@ export default function RootLayout({
       <body>
         <a href="#main-content" className="skip-link">Skip to content</a>
         <ClientErrorReporter />
+        {/* useSearchParams needs a Suspense boundary so static pages still prerender */}
+        <Suspense fallback={null}>
+          <RouteProgress />
+        </Suspense>
         {children}
         <Toaster
           position="top-right"

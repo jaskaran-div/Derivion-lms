@@ -217,9 +217,9 @@ const uploadContent = async (req, res) => {
       throw updateErr;
     }
 
-    // Update course total duration for videos
-    if (content.type === 'VIDEO' && req.body.duration) {
-      const duration = parseInt(req.body.duration);
+    // Update course total duration for videos (a replaced video never keeps the previous file's length)
+    if (content.type === 'VIDEO') {
+      const duration = parseUploadDuration(req.body.duration);
       await prisma.content.update({ where: { id }, data: { duration } });
 
       // Recalculate course total duration
@@ -271,6 +271,12 @@ const getPresignedUrl = async (req, res) => {
   }
 };
 
+// A video length sent by the browser at upload: whole seconds, at most 24 h; anything else is ignored
+const parseUploadDuration = (value) => {
+  const seconds = Math.round(Number(value));
+  return Number.isFinite(seconds) && seconds > 0 && seconds <= 24 * 60 * 60 ? seconds : null;
+};
+
 const persistContentFile = async (id, { s3Key, cloudFrontUrl, fileSize, mimeType, duration }) => {
   const content = await prisma.content.findUnique({ where: { id } });
   if (!content) {
@@ -289,7 +295,9 @@ const persistContentFile = async (id, { s3Key, cloudFrontUrl, fileSize, mimeType
       fileSize: fileSize ? parseInt(fileSize, 10) : undefined,
       mimeType,
       isPublished: true,
-      ...(duration ? { duration: parseInt(duration, 10) } : {}),
+      // A new video replaces the old one's length; if the browser could not read it, it is set later on
+      // first staff playback (as before) rather than keeping the previous file's length
+      ...(content.type === 'VIDEO' ? { duration: parseUploadDuration(duration) } : {}),
     },
   });
 

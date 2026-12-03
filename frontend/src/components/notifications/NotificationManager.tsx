@@ -11,6 +11,7 @@ import { useNow } from "@/lib/useNow";
 import NotificationHistory from "./NotificationHistory";
 import TeacherAudiencePicker, { type PickedStudent } from "./TeacherAudiencePicker";
 import { notifTypes, adminAudienceOptions, teacherAudienceOptions, adminTemplates, teacherTemplates } from "./notificationConfig";
+import { useBusy } from "@/lib/useBusy";
 
 interface UserProfile {
   id: string;
@@ -40,6 +41,7 @@ interface NotificationManagerProps {
 export default function NotificationManager({ requiredRole }: NotificationManagerProps) {
   const now = useNow();
   const [activeTab, setActiveTab] = useState<"COMPOSE" | "HISTORY">("COMPOSE");
+  const { run } = useBusy(); // deleting a history row twice sends one request
   const [loading, setLoading] = useState(false);
   // A recipient pre-selected from another page (?recipientId=…) opens the individual mode
   const [presetRecipientId] = useState(() =>
@@ -205,15 +207,17 @@ export default function NotificationManager({ requiredRole }: NotificationManage
     }
   };
 
-  const handleDeleteNotification = async (id: string) => {
+  const handleDeleteNotification = (id: string) => {
     if (!confirm("Are you sure you want to delete this notification record?")) return;
-    try {
-      await usersAPI.deleteNotification(id);
-      toast.success("Notification deleted.");
-      setHistory((prev) => prev.filter((n) => n.id !== id));
-    } catch {
-      toast.error("Failed to delete notification.");
-    }
+    return run(`delete:${id}`, async () => {
+      try {
+        await usersAPI.deleteNotification(id);
+        toast.success("Notification deleted.");
+        setHistory((prev) => prev.filter((n) => n.id !== id));
+      } catch {
+        toast.error("Failed to delete notification.");
+      }
+    });
   };
 
 

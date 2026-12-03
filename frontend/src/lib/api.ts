@@ -1,4 +1,5 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+import type { VideoMeta } from "./videoMeta";
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
 
@@ -228,7 +229,9 @@ export const coursesAPI = {
   updateContent: (id: string, data: object) =>
     api.put(`/courses/admin/contents/${id}`, data),
   deleteContent: (id: string) => api.delete(`/courses/admin/contents/${id}`),
-  uploadVideo: (id: string, file: File, onProgress?: (p: number) => void) =>
+  // `meta` (duration read from the file in the browser) is awaited only when the upload is saved, so it
+  // never delays the transfer; the lesson's length is then known without anyone playing it first
+  uploadVideo: (id: string, file: File, onProgress?: (p: number) => void, meta?: Promise<VideoMeta>) =>
     uploadFileDirectOrProxy({
       file,
       onProgress,
@@ -238,16 +241,19 @@ export const coursesAPI = {
           contentType: file.type || "video/mp4",
           fileSize: file.size,
         }),
-      complete: (payload) =>
+      complete: async (payload) =>
         api.post(`/courses/admin/contents/${id}/multipart/complete`, {
           ...payload,
           fileSize: file.size,
           mimeType: file.type || "video/mp4",
+          duration: (await meta)?.duration,
         }),
       abort: (payload) =>
         api.post(`/courses/admin/contents/${id}/multipart/abort`, payload),
-      proxy: () => {
+      proxy: async () => {
+        const duration = (await meta)?.duration;
         const form = new FormData();
+        if (duration) form.append("duration", String(duration));
         form.append("video", file);
         return api.post(`/courses/admin/contents/${id}/upload-video`, form, {
           headers: { "Content-Type": "multipart/form-data" },

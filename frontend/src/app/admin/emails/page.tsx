@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { apiErrorMessage, emailsAPI } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Mail, RefreshCw, RotateCcw, ChevronLeft, ChevronRight } from "lucide-react";
@@ -42,11 +43,12 @@ export default function EmailsAndSyncPage() {
   // The query whose results are on screen; anything else means the table is still loading
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const key = `${tab}|${status}|${search}|${page}`;
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const key = `${tab}|${status}|${debouncedSearch}|${page}`;
   const loading = loadedKey !== key;
 
   const load = useCallback(() => {
-    const params = { status: status || undefined, search: search.trim() || undefined, page, limit: 20 };
+    const params = { status: status || undefined, search: debouncedSearch || undefined, page, limit: 20 };
     const request = tab === "emails" ? emailsAPI.listEmails(params) : emailsAPI.listOutbox(params);
     return request
       .then((res) => {
@@ -58,7 +60,7 @@ export default function EmailsAndSyncPage() {
       })
       .catch((error) => toast.error(apiErrorMessage(error, "Failed to load.")))
       .finally(() => setLoadedKey(key));
-  }, [tab, status, search, page, key]);
+  }, [tab, status, debouncedSearch, page, key]);
 
   useEffect(() => {
     load();

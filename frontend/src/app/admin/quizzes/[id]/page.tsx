@@ -9,6 +9,8 @@ import toast from "react-hot-toast";
 import { ArrowLeft, Plus, Trash2, Edit, Save, CheckCircle, ToggleLeft, ToggleRight, X, Upload } from "lucide-react";
 import QuizImportModal from "@/components/quiz/QuizImportModal";
 import QuizAnalytics from "@/components/quiz/QuizAnalytics";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Question {
   id: string;
@@ -61,6 +63,7 @@ export default function QuizEditorPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [quiz, setQuiz] = useState<Quiz | null>(null);
+  const { run, isBusy } = useBusy();
   const [tab, setTab] = useState<"questions" | "settings" | "results">("questions");
   const [settings, setSettings] = useState({
     title: "", description: "", timeLimit: "", passingScore: "60", maxAttempts: "1",
@@ -116,15 +119,17 @@ export default function QuizEditorPage() {
     }
   };
 
-  const togglePublish = async () => {
+  const togglePublish = () => {
     if (!quiz) return;
-    try {
-      await quizAPI.update(id, { isPublished: !quiz.isPublished });
-      toast.success(quiz.isPublished ? "Quiz unpublished." : "Quiz published.");
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, "Failed to update quiz."));
-    }
+    return run("publish", async () => {
+      try {
+        await quizAPI.update(id, { isPublished: !quiz.isPublished });
+        toast.success(quiz.isPublished ? "Quiz unpublished." : "Quiz published.");
+        await load();
+      } catch (err) {
+        toast.error(errMsg(err, "Failed to update quiz."));
+      }
+    });
   };
 
   const startNew = () => { setEditingId("new"); setQForm({ ...emptyQuestion, options: ["", "", "", ""] }); };
@@ -157,14 +162,16 @@ export default function QuizEditorPage() {
     }
   };
 
-  const deleteQuestion = async (qid: string) => {
+  const deleteQuestion = (qid: string) => {
     if (!confirm("Delete this question?")) return;
-    try {
-      await quizAPI.deleteQuestion(qid);
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, "Failed to delete question."));
-    }
+    return run(`delete:${qid}`, async () => {
+      try {
+        await quizAPI.deleteQuestion(qid);
+        await load();
+      } catch (err) {
+        toast.error(errMsg(err, "Failed to delete question."));
+      }
+    });
   };
 
   const setOption = (i: number, v: string) => setQForm((f) => ({ ...f, options: f.options.map((o, j) => (j === i ? v : o)) }));
@@ -258,9 +265,9 @@ export default function QuizEditorPage() {
           </div>
         </div>
         <div className="page-actions">
-          <button className={`btn ${quiz.isPublished ? "btn-secondary" : "btn-success"}`} onClick={togglePublish}>
+          <LoadingButton loading={isBusy("publish")} className={`btn ${quiz.isPublished ? "btn-secondary" : "btn-success"}`} onClick={togglePublish}>
             {quiz.isPublished ? <><ToggleRight size={16} /> Unpublish</> : <><ToggleLeft size={16} /> Publish Quiz</>}
-          </button>
+          </LoadingButton>
         </div>
       </div>
 
@@ -316,9 +323,9 @@ export default function QuizEditorPage() {
                   </div>
                   <div style={{ whiteSpace: "nowrap" }}>
                     <button className="btn btn-ghost btn-icon btn-sm" onClick={() => startEdit(q)} title="Edit"><Edit size={14} /></button>
-                    <button className="btn btn-ghost btn-icon btn-sm" onClick={() => deleteQuestion(q.id)} title="Delete">
+                    <LoadingButton loading={isBusy(`delete:${q.id}`)} className="btn btn-ghost btn-icon btn-sm" onClick={() => deleteQuestion(q.id)} title="Delete">
                       <Trash2 size={14} color="var(--danger)" />
-                    </button>
+                    </LoadingButton>
                   </div>
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 10 }}>

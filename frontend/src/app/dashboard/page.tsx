@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import ErrorState from "@/components/ui/ErrorState";
 import { mentorAPI, usersAPI } from "@/lib/api";
 import Link from "next/link";
 import {
@@ -70,17 +71,21 @@ export default function StudentDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [sessions, setSessions] = useState<MentorSession[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(() =>
+    usersAPI.getStudentDashboard()
+      .then((res) => { setData(res.data.data); setFailed(false); })
+      .catch(() => setFailed(true)) // a failed load must not look like "no courses yet"
+      .finally(() => setLoading(false)), []);
 
   useEffect(() => {
-    usersAPI.getStudentDashboard()
-      .then((res) => setData(res.data.data))
-      .catch(() => {}) // errors are shown by the API layer (e.g. forced password change)
-      .finally(() => setLoading(false));
+    load();
     mentorAPI.list().then((res) => {
       const d = res.data.data;
       setSessions([...d.live, ...d.upcoming].slice(0, 3));
     }).catch(() => {});
-  }, []);
+  }, [load]);
 
   if (loading) {
     return (
@@ -91,6 +96,21 @@ export default function StudentDashboardPage() {
           <div className="stats-grid">
             {[1, 2, 3, 4].map((i) => <div key={i} className="skeleton" style={{ height: 120, borderRadius: 18 }} />)}
           </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  if (failed && !data) {
+    return (
+      <AppLayout>
+        <div className="page-header">
+          <h1 className="page-title">
+            Hello, <strong style={{ fontWeight: 600 }}>{user?.firstName}</strong>
+          </h1>
+        </div>
+        <div className="card">
+          <ErrorState title="Couldn't load your dashboard" onRetry={load} />
         </div>
       </AppLayout>
     );

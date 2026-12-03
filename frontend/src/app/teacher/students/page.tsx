@@ -6,6 +6,8 @@ import { teacherAPI, apiErrorMessage } from "@/lib/api";
 import toast from "react-hot-toast";
 import { Plus, Pencil, Trash2, Copy, X, Search, KeyRound, Eye, Award } from "lucide-react";
 import StudentDetailModal from "@/components/teacher/StudentDetailModal";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Student {
   id: string;
@@ -46,6 +48,7 @@ interface Course {
 
 export default function TeacherStudentsPage() {
   const [students, setStudents] = useState<Student[]>([]);
+  const { run, isBusy } = useBusy();
   const [courses, setCourses] = useState<Course[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -141,15 +144,17 @@ export default function TeacherStudentsPage() {
     }
   };
 
-  const remove = async (s: Student) => {
+  const remove = (s: Student) => {
     if (!confirm(`Delete ${s.firstName} ${s.lastName}? They will no longer be able to log in.`)) return;
-    try {
-      await teacherAPI.deleteStudent(s.id);
-      toast.success("Student deleted.");
-      load();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Delete failed."));
-    }
+    return run(`delete:${s.id}`, async () => {
+      try {
+        await teacherAPI.deleteStudent(s.id);
+        toast.success("Student deleted.");
+        await load();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Delete failed."));
+      }
+    });
   };
 
   // New one-time password for a student who lost theirs (shown once, like on creation)
@@ -304,9 +309,9 @@ export default function TeacherStudentsPage() {
                     <button className="btn btn-ghost btn-icon" onClick={() => resetPassword(s)} title="Reset password" aria-label={`Reset password for ${s.firstName} ${s.lastName}`}>
                       <KeyRound size={14} />
                     </button>
-                    <button className="btn btn-ghost btn-icon" onClick={() => remove(s)} title="Delete">
+                    <LoadingButton loading={isBusy(`delete:${s.id}`)} className="btn btn-ghost btn-icon" onClick={() => remove(s)} title="Delete">
                       <Trash2 size={14} color="var(--danger)" />
-                    </button>
+                    </LoadingButton>
                   </td>
                 </tr>
               ))

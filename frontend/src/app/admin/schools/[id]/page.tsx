@@ -11,6 +11,8 @@ import SchoolOverview, { type SchoolOverviewData } from "@/components/schools/Sc
 import {
   Building2, ArrowLeft, Plus, Users, BookOpen, Layers, Calendar, MapPin, Phone, Mail, Award, CheckCircle, XCircle, Edit, Trash2, UserPlus, ChevronRight, BarChart2, Download, Search, GraduationCap, Upload, LayoutDashboard,
 } from "lucide-react";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Teacher {
   id: string;
@@ -109,6 +111,7 @@ export default function SchoolManagePage() {
   const schoolId = params?.id as string;
 
   const [school, setSchool] = useState<SchoolDetail | null>(null);
+  const { run, isBusy } = useBusy();
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"overview" | "members" | "classes" | "years" | "courses" | "analytics">("overview");
@@ -249,15 +252,17 @@ export default function SchoolManagePage() {
     }
   };
 
-  const handleRemoveMember = async (userId: string, memberName: string) => {
+  const handleRemoveMember = (userId: string, memberName: string) => {
     if (!confirm(`Are you sure you want to remove ${memberName} from this school?`)) return;
-    try {
-      await schoolsAPI.removeMember(schoolId, userId);
-      loadMembers();
-      loadSchool();
-    } catch (err) {
-      alert(apiErrorMessage(err, "Failed to remove member."));
-    }
+    return run(`remove-member:${userId}`, async () => {
+      try {
+        await schoolsAPI.removeMember(schoolId, userId);
+        await loadMembers();
+        await loadSchool();
+      } catch (err) {
+        alert(apiErrorMessage(err, "Failed to remove member."));
+      }
+    });
   };
 
   const handleUpdateSchool = async (e: React.FormEvent) => {
@@ -345,39 +350,45 @@ export default function SchoolManagePage() {
     }
   };
 
-  const handleAddStudentToClass = async () => {
+  const handleAddStudentToClass = () => {
     if (!selectedClass || !assignStudentId.trim()) return;
-    try {
-      await schoolsAPI.addStudentToClass(selectedClass.id, assignStudentId.trim());
-      setAssignStudentId("");
-      openClassDetail(selectedClass);
-      loadSchool();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to add student to class."));
-    }
+    return run("add-student", async () => {
+      try {
+        await schoolsAPI.addStudentToClass(selectedClass.id, assignStudentId.trim());
+        setAssignStudentId("");
+        openClassDetail(selectedClass);
+        await loadSchool();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to add student to class."));
+      }
+    });
   };
 
-  const handleRemoveStudentFromClass = async (studentId: string) => {
+  const handleRemoveStudentFromClass = (studentId: string) => {
     if (!selectedClass) return;
     if (!confirm("Remove this student from the class?")) return;
-    try {
-      await schoolsAPI.removeStudentFromClass(selectedClass.id, studentId);
-      openClassDetail(selectedClass);
-      loadSchool();
-    } catch (err) {
-      alert(apiErrorMessage(err, "Failed to remove student."));
-    }
+    return run(`remove-student:${studentId}`, async () => {
+      try {
+        await schoolsAPI.removeStudentFromClass(selectedClass.id, studentId);
+        openClassDetail(selectedClass);
+        await loadSchool();
+      } catch (err) {
+        alert(apiErrorMessage(err, "Failed to remove student."));
+      }
+    });
   };
 
-  const handleAssignCourseToClass = async () => {
+  const handleAssignCourseToClass = () => {
     if (!selectedClass || !assignClassCourseId) return;
-    try {
-      await schoolsAPI.assignCourseToClass(selectedClass.id, assignClassCourseId);
-      setAssignClassCourseId("");
-      alert("Course successfully assigned to class!");
-    } catch (err) {
-      alert(apiErrorMessage(err, "Failed to assign course to class."));
-    }
+    return run("assign-course", async () => {
+      try {
+        await schoolsAPI.assignCourseToClass(selectedClass.id, assignClassCourseId);
+        setAssignClassCourseId("");
+        alert("Course successfully assigned to class!");
+      } catch (err) {
+        alert(apiErrorMessage(err, "Failed to assign course to class."));
+      }
+    });
   };
 
   if (loading) {
@@ -695,13 +706,13 @@ export default function SchoolManagePage() {
                             </span>
                           </td>
                           <td style={{ textAlign: "right" }}>
-                            <button
+                            <LoadingButton loading={isBusy(`remove-member:${user.id}`)}
                               className="btn-danger-icon"
                               onClick={() => handleRemoveMember(user.id, fullName)}
                               title="Remove member from school"
                             >
                               <Trash2 size={14} />
-                            </button>
+                            </LoadingButton>
                           </td>
                         </tr>
                       );
@@ -1161,9 +1172,9 @@ export default function SchoolManagePage() {
                         <option key={c.id} value={c.id}>{c.title}</option>
                       ))}
                     </select>
-                    <button className="btn-primary btn-sm" onClick={handleAssignCourseToClass}>
+                    <LoadingButton loading={isBusy("assign-course")} className="btn-primary btn-sm" onClick={handleAssignCourseToClass}>
                       Assign to Class
-                    </button>
+                    </LoadingButton>
                   </div>
                 </div>
 
@@ -1190,9 +1201,9 @@ export default function SchoolManagePage() {
                             </option>
                           ))}
                         </select>
-                        <button type="button" className="btn btn-primary btn-sm" disabled={!assignStudentId} onClick={handleAddStudentToClass}>
+                        <LoadingButton loading={isBusy("add-student")} type="button" className="btn btn-primary btn-sm" disabled={!assignStudentId} onClick={handleAddStudentToClass}>
                           <UserPlus size={14} /> Add to class
-                        </button>
+                        </LoadingButton>
                       </div>
                     );
                   })()}
@@ -1229,13 +1240,13 @@ export default function SchoolManagePage() {
                                 </span>
                               </td>
                               <td>
-                                <button
+                                <LoadingButton loading={!!batch.student && isBusy(`remove-student:${batch.student.id}`)}
                                   className="btn-danger-icon"
                                   onClick={() => batch.student && handleRemoveStudentFromClass(batch.student.id)}
                                   title="Remove from class"
                                 >
                                   <Trash2 size={14} />
-                                </button>
+                                </LoadingButton>
                               </td>
                             </tr>
                           ))}

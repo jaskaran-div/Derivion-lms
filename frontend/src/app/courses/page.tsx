@@ -1,12 +1,16 @@
 "use client";
 
-import { Suspense, useEffect, useState, useCallback } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import AppLayout from "@/components/layout/AppLayout";
 import { coursesAPI } from "@/lib/api";
 import Link from "next/link";
 import { Search, Users, Clock } from "lucide-react";
 import CourseShareMenu from "@/components/courses/CourseShareMenu";
+import ErrorState from "@/components/ui/ErrorState";
+import Spinner from "@/components/ui/Spinner";
+
+const SEARCH_DEBOUNCE_MS = 350;
 
 interface Course {
   id: string;
@@ -56,33 +60,61 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
   const limit = 12;
 
   // Filters
+  // What is typed, and the term actually searched (applied after a pause in typing, or on Enter)
+  const [searchInput, setSearchInput] = useState(initialSearch);
   const [search, setSearch] = useState(initialSearch);
   const [categoryId, setCategoryId] = useState("");
   const [level, setLevel] = useState("");
   const [sortBy, setSortBy] = useState("createdAt");
   const [priceFilter, setPriceFilter] = useState(""); // "free" | "paid" | ""
 
+  const [failed, setFailed] = useState(false);
+
+  const params = useMemo(() => {
+    const p: Record<string, string | number> = { page, limit, sortBy, sortOrder: sortBy === "price" ? "asc" : "desc" };
+    if (search) p.search = search;
+    if (categoryId) p.categoryId = categoryId;
+    if (level) p.level = level;
+    if (priceFilter === "free") p.isFree = "true";
+    return p;
+  }, [page, search, categoryId, level, sortBy, priceFilter]);
+  const queryKey = JSON.stringify(params);
+
+  // The query whose results are on screen; while it differs from the current one, the grid is refreshing
+  const [shownKey, setShownKey] = useState<string | null>(null);
+  const latestKey = useRef(queryKey);
+
   const fetchCourses = useCallback(() => {
-    const params: Record<string, string | number> = { page, limit, sortBy, sortOrder: sortBy === "price" ? "asc" : "desc" };
-    if (search) params.search = search;
-    if (categoryId) params.categoryId = categoryId;
-    if (level) params.level = level;
-    if (priceFilter === "free") params.isFree = "true";
+    latestKey.current = queryKey;
     return coursesAPI.getAll(params)
       .then((res) => {
+        if (latestKey.current !== queryKey) return; // a newer filter/search already replaced this one
         setCourses(res.data.data.courses);
         setTotal(res.data.data.pagination.total);
+        setFailed(false);
       })
       .catch(() => {
-        setCourses([]);
-        setTotal(0);
+        if (latestKey.current === queryKey) setFailed(true);
       })
       .finally(() => {
+        if (latestKey.current !== queryKey) return;
+        setShownKey(queryKey);
         setLoading(false);
       });
-  }, [page, search, categoryId, level, sortBy, priceFilter]);
+  }, [params, queryKey]);
 
   useEffect(() => { fetchCourses(); }, [fetchCourses]);
+
+  // Search as the user types, once they pause
+  useEffect(() => {
+    const term = searchInput.trim();
+    if (term === search) return;
+    const timer = setTimeout(() => { setSearch(term); setPage(1); }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput, search]);
+
+  const refreshing = !loading && shownKey !== queryKey;
+  const clearSearch = () => { setSearchInput(""); setSearch(""); setPage(1); };
 
   useEffect(() => {
     coursesAPI.getCategories().then((res) => setCategories(res.data.data)).catch(() => {});
@@ -111,8 +143,8 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    setSearch(searchInput.trim());
     setPage(1);
-    fetchCourses();
   };
 
   return (
@@ -121,9 +153,11 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
       <div className="page-header">
         <div>
           <h1 className="page-title">Browse Courses</h1>
-          <p className="page-subtitle">
-            {total} course{total !== 1 ? "s" : ""} available
-          </p>
+          {!failed && (
+            <p className="page-subtitle">
+              {total} course{total !== 1 ? "s" : ""} available
+            </p>
+          )}
         </div>
       </div>
 
@@ -136,9 +170,14 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
               <input
                 type="text"
                 placeholder="Search courses, topics, skills..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
               />
+              {refreshing && (
+                <span style={{ color: "var(--gray-400)", display: "flex" }}>
+                  <Spinner size={14} label="Updating results" />
+                </span>
+              )}
             </div>
           </form>
 
@@ -195,7 +234,7 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
             {search && (
               <span className="badge badge-primary" style={{ gap: 6 }}>
                 🔍 {search}
-                <button style={{ background: "none", border: "none", cursor: "pointer", lineHeight: 1 }} onClick={() => setSearch("")}>×</button>
+                <button style={{ background: "none", border: "none", cursor: "pointer", lineHeight: 1 }} onClick={clearSearch}>×</button>
               </span>
             )}
             {categoryId && (
@@ -229,6 +268,8 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
             </div>
           ))}
         </div>
+      ) : failed ? (
+        <ErrorState title="Couldn't load courses" onRetry={fetchCourses} />
       ) : courses.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state-icon">🔍</div>
@@ -238,13 +279,17 @@ function CoursesCatalog({ initialSearch }: { initialSearch: string }) {
           </div>
           <button
             className="btn btn-secondary"
-            onClick={() => { setSearch(""); setCategoryId(""); setLevel(""); setPriceFilter(""); }}
+            onClick={() => { clearSearch(); setCategoryId(""); setLevel(""); setPriceFilter(""); }}
           >
             Clear All Filters
           </button>
         </div>
       ) : (
-        <div className="grid-courses">
+        <div
+          className="grid-courses"
+          aria-busy={refreshing || undefined}
+          style={{ opacity: refreshing ? 0.55 : 1, transition: "opacity 0.2s ease" }}
+        >
           {courses.map((course) => (
             <div key={course.id}>
               <Link href={`/courses/${course.slug}`}>

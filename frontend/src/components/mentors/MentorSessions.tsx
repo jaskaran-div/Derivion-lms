@@ -1,10 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import toast from "react-hot-toast";
 import AppLayout from "@/components/layout/AppLayout";
 import { mentorAPI, coursesAPI } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/visibleInterval";
 import { Video, Calendar, Clock, User, ExternalLink, PlayCircle, Plus, Edit2, Trash2, Radio, BookOpen } from "lucide-react";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 type Status = "LIVE" | "UPCOMING" | "PAST";
 
@@ -73,6 +76,7 @@ function Linkified({ text }: { text: string }) {
 
 export default function MentorSessions({ canManage = false }: { canManage?: boolean }) {
   const [data, setData] = useState<Grouped>({ live: [], upcoming: [], past: [] });
+  const { run, isBusy } = useBusy();
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"live" | "upcoming" | "past">("upcoming");
   const [showModal, setShowModal] = useState(false);
@@ -151,10 +155,16 @@ export default function MentorSessions({ canManage = false }: { canManage?: bool
     }
   };
 
-  const remove = async (s: MentorSession) => {
+  const remove = (s: MentorSession) => {
     if (!confirm(`Delete session "${s.title}"?`)) return;
-    await mentorAPI.delete(s.id);
-    await load();
+    return run(`delete:${s.id}`, async () => {
+      try {
+        await mentorAPI.delete(s.id);
+        await load();
+      } catch {
+        toast.error("Failed to delete the session.");
+      }
+    });
   };
 
   const list = data[tab];
@@ -281,9 +291,9 @@ export default function MentorSessions({ canManage = false }: { canManage?: bool
                     <button className="btn btn-sm btn-outline" onClick={() => openEdit(s)}>
                       <Edit2 size={14} /> Edit
                     </button>
-                    <button className="btn btn-sm btn-ghost" onClick={() => remove(s)} title="Delete">
+                    <LoadingButton loading={isBusy(`delete:${s.id}`)} className="btn btn-sm btn-ghost" onClick={() => remove(s)} title="Delete">
                       <Trash2 size={14} />
-                    </button>
+                    </LoadingButton>
                   </>
                 )}
               </div>

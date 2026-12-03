@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import ErrorState from "@/components/ui/ErrorState";
 import { mentorAPI, usersAPI, displayLogin } from "@/lib/api";
 import {
   Users, BookOpen, TrendingUp, Video, Plus, ChevronRight, ArrowUpRight, IndianRupee, CalendarClock,
@@ -182,16 +183,20 @@ export default function AdminDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [sessions, setSessions] = useState<{ live: MentorSession[]; upcoming: MentorSession[] } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(() =>
+    usersAPI.getDashboard()
+      .then((res) => { setData(res.data.data); setFailed(false); })
+      .catch(() => setFailed(true)) // shown with Retry instead of a dashboard full of zeros
+      .finally(() => setLoading(false)), []);
 
   useEffect(() => {
-    usersAPI.getDashboard()
-      .then((res) => setData(res.data.data))
-      .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+    load();
     mentorAPI.list()
       .then((res) => setSessions({ live: res.data.data.live, upcoming: res.data.data.upcoming }))
       .catch(() => setSessions({ live: [], upcoming: [] }));
-  }, []);
+  }, [load]);
 
   if (loading) {
     return (
@@ -202,6 +207,23 @@ export default function AdminDashboardPage() {
           <div className="stats-grid">
             {[1, 2, 3, 4].map((i) => <div key={i} className="skeleton" style={{ height: 130, borderRadius: 18 }} />)}
           </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  if (failed && !data) {
+    return (
+      <AppLayout requiredRole="ADMIN">
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">
+              Hello, <strong style={{ fontWeight: 600 }}>{user?.firstName || "Admin"}</strong>
+            </h1>
+          </div>
+        </div>
+        <div className="card">
+          <ErrorState title="Couldn't load the dashboard" onRetry={load} />
         </div>
       </AppLayout>
     );

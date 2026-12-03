@@ -9,6 +9,7 @@ import {
   XLSX_TYPE, apiErrorMessage, downloadBlob, sheetsAPI,
   type CourseSheet, type SheetLearner, type SheetRow,
 } from "@/lib/api";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 const formatWhen = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
@@ -92,9 +93,9 @@ export default function AdminCourseSheetPage() {
           </div>
         </div>
         <div className="page-actions">
-          <button className="btn btn-primary" onClick={() => download()} disabled={!sheet || downloading !== null}>
+          <LoadingButton loading={downloading === "all"} className="btn btn-primary" onClick={() => download()} disabled={!sheet || downloading !== null}>
             <Download size={16} /> {downloading === "all" ? "Preparing…" : "Download all (Excel)"}
-          </button>
+          </LoadingButton>
         </div>
       </div>
 
@@ -158,9 +159,9 @@ export default function AdminCourseSheetPage() {
                     {!current.enrollmentStatus && " · no longer enrolled"}
                   </div>
                 </div>
-                <button className="btn btn-secondary btn-sm" onClick={() => download(current.id)} disabled={downloading !== null}>
+                <LoadingButton loading={downloading === current.id} className="btn btn-secondary btn-sm" onClick={() => download(current.id)} disabled={downloading !== null}>
                   <Download size={14} /> {downloading === current.id ? "Preparing…" : "Download Excel"}
-                </button>
+                </LoadingButton>
               </div>
               {rows === null ? (
                 <div className="skeleton" style={{ height: 200, margin: 16, borderRadius: 10 }} />

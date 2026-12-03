@@ -9,9 +9,14 @@ import toast from "react-hot-toast";
 import CourseDetailsEditor, { type EditableCourse } from "@/components/course/CourseDetailsEditor";
 import CourseSheetsAdmin from "@/components/course/CourseSheetsAdmin";
 import CourseLearnersAdmin from "@/components/course/CourseLearnersAdmin";
+import ErrorState from "@/components/ui/ErrorState";
+import PageSkeleton from "@/components/ui/PageSkeleton";
+import { readVideoMeta } from "@/lib/videoMeta";
 import {
   ArrowLeft, Plus, Trash2, Upload, ChevronDown, ChevronUp, FileText, Link2, HelpCircle, ToggleLeft, ToggleRight, GripVertical, Lock, Unlock, Film, Book, Pencil, Check, X, Eye, EyeOff, ExternalLink,
 } from "lucide-react";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 type ContentType = "VIDEO" | "PDF" | "DOCUMENT" | "QUIZ" | "LINK";
 
@@ -58,6 +63,7 @@ export default function CourseEditPage() {
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
   // Inline rename of a section or lesson title
   const [renaming, setRenaming] = useState<{ kind: "section" | "content"; id: string; title: string } | null>(null);
+  const { run, isBusy } = useBusy();
 
 
   // Load the quiz bank the first time the admin picks "Quiz" as a content type
@@ -84,30 +90,33 @@ export default function CourseEditPage() {
 
   useEffect(() => { if (id) loadCourse(); }, [id]);
 
-  const saveRename = async () => {
+  const saveRename = () => {
     if (!renaming) return;
     const title = renaming.title.trim();
     if (!title) return toast.error("Title cannot be empty.");
-    try {
-      if (renaming.kind === "section") await coursesAPI.updateSection(renaming.id, { title });
-      else await coursesAPI.updateContent(renaming.id, { title });
-      setRenaming(null);
-      toast.success("Title updated.");
-      loadCourse();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to rename."));
-    }
+    return run("rename", async () => {
+      try {
+        if (renaming.kind === "section") await coursesAPI.updateSection(renaming.id, { title });
+        else await coursesAPI.updateContent(renaming.id, { title });
+        await loadCourse();
+        setRenaming(null);
+        toast.success("Title updated.");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to rename."));
+      }
+    });
   };
 
   // Lesson toggles: free preview for visitors, and published (visible to learners)
-  const handleToggleContent = async (content: Content, field: "isFree" | "isPublished") => {
-    try {
-      await coursesAPI.updateContent(content.id, { [field]: !content[field] });
-      loadCourse();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to update lesson."));
-    }
-  };
+  const handleToggleContent = (content: Content, field: "isFree" | "isPublished") =>
+    run(`${field}:${content.id}`, async () => {
+      try {
+        await coursesAPI.updateContent(content.id, { [field]: !content[field] });
+        await loadCourse();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to update lesson."));
+      }
+    });
 
   const renameInput = (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: 1 }} onClick={(e) => e.stopPropagation()}>
@@ -123,45 +132,50 @@ export default function CourseEditPage() {
           if (e.key === "Escape") setRenaming(null);
         }}
       />
-      <button className="btn btn-ghost btn-icon btn-sm" onClick={saveRename} aria-label="Save title"><Check size={14} color="var(--success)" /></button>
+      <LoadingButton className="btn btn-ghost btn-icon btn-sm" onClick={saveRename} loading={isBusy("rename")} aria-label="Save title"><Check size={14} color="var(--success)" /></LoadingButton>
       <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setRenaming(null)} aria-label="Cancel rename"><X size={14} /></button>
     </span>
   );
 
-  const handleAddSection = async () => {
+  const handleAddSection = () => {
     if (!addingSectionTitle.trim()) return;
-    try {
-      await coursesAPI.createSection(id as string, { title: addingSectionTitle });
-      setAddingSectionTitle("");
-      setShowAddSection(false);
-      toast.success("Section added.");
-      loadCourse();
-    } catch {
-      toast.error("Failed to add section.");
-    }
+    return run("add-section", async () => {
+      try {
+        await coursesAPI.createSection(id as string, { title: addingSectionTitle });
+        await loadCourse();
+        setAddingSectionTitle("");
+        setShowAddSection(false);
+        toast.success("Section added.");
+      } catch {
+        toast.error("Failed to add section.");
+      }
+    });
   };
 
-  const handleDeleteSection = async (sectionId: string) => {
+  const handleDeleteSection = (sectionId: string) => {
     if (!confirm("Delete this section and all its content?")) return;
-    try {
-      await coursesAPI.deleteSection(sectionId);
-      toast.success("Section deleted.");
-      loadCourse();
-    } catch {
-      toast.error("Failed to delete section.");
-    }
+    return run(`delete-section:${sectionId}`, async () => {
+      try {
+        await coursesAPI.deleteSection(sectionId);
+        await loadCourse();
+        toast.success("Section deleted.");
+      } catch {
+        toast.error("Failed to delete section.");
+      }
+    });
   };
 
-  const handleToggleSectionPublish = async (sectionId: string, isPublished: boolean) => {
-    try {
-      await coursesAPI.updateSection(sectionId, { isPublished: !isPublished });
-      loadCourse();
-    } catch {
-      toast.error("Failed to update section.");
-    }
-  };
+  const handleToggleSectionPublish = (sectionId: string, isPublished: boolean) =>
+    run(`publish-section:${sectionId}`, async () => {
+      try {
+        await coursesAPI.updateSection(sectionId, { isPublished: !isPublished });
+        await loadCourse();
+      } catch {
+        toast.error("Failed to update section.");
+      }
+    });
 
-  const handleAddContent = async () => {
+  const handleAddContent = () => {
     if (!addingContent) return;
     const isQuiz = addingContent.type === "QUIZ";
     if (isQuiz && !addingContent.assessmentId) {
@@ -170,65 +184,75 @@ export default function CourseEditPage() {
     }
     const title = addingContent.title.trim() || (isQuiz ? quizzes?.find((q) => q.id === addingContent.assessmentId)?.title : "") || "";
     if (!title) return;
-    try {
-      await coursesAPI.createContent(addingContent.sectionId, {
-        title,
-        type: addingContent.type,
-        ...(isQuiz && { assessmentId: addingContent.assessmentId }),
-      });
-      setAddingContent(null);
-      toast.success("Content added.");
-      loadCourse();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to add content."));
-    }
+    return run("add-content", async () => {
+      try {
+        await coursesAPI.createContent(addingContent.sectionId, {
+          title,
+          type: addingContent.type,
+          ...(isQuiz && { assessmentId: addingContent.assessmentId }),
+        });
+        await loadCourse();
+        setAddingContent(null);
+        toast.success("Content added.");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to add content."));
+      }
+    });
   };
 
-  const handleDeleteContent = async (contentId: string) => {
+  const handleDeleteContent = (contentId: string) => {
     if (!confirm("Delete this content?")) return;
-    try {
-      await coursesAPI.deleteContent(contentId);
-      toast.success("Content deleted.");
-      loadCourse();
-    } catch {
-      toast.error("Failed to delete content.");
-    }
+    return run(`delete-content:${contentId}`, async () => {
+      try {
+        await coursesAPI.deleteContent(contentId);
+        await loadCourse();
+        toast.success("Content deleted.");
+      } catch {
+        toast.error("Failed to delete content.");
+      }
+    });
   };
 
-  const handleVideoUpload = async (contentId: string, file: File) => {
-    setUploadProgress((p) => ({ ...p, [contentId]: 0 }));
-    try {
-      await coursesAPI.uploadVideo(contentId, file, (progress) => {
-        setUploadProgress((p) => ({ ...p, [contentId]: progress }));
-      });
-      toast.success("Video uploaded successfully!");
-      setUploadProgress((p) => { const { [contentId]: _, ...rest } = p; return rest; });
-      loadCourse();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to upload video."));
-      setUploadProgress((p) => { const { [contentId]: _, ...rest } = p; return rest; });
-    }
-  };
+  const handleVideoUpload = (contentId: string, file: File) =>
+    run(`upload:${contentId}`, async () => {
+      setUploadProgress((p) => ({ ...p, [contentId]: 0 }));
+      // Read the video's length from the file while it uploads, so the lesson shows its duration at once
+      const meta = readVideoMeta(file);
+      try {
+        await coursesAPI.uploadVideo(contentId, file, (progress) => {
+          setUploadProgress((p) => ({ ...p, [contentId]: progress }));
+        }, meta);
+        await loadCourse();
+        toast.success("Video uploaded successfully!");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to upload video."));
+      } finally {
+        setUploadProgress((p) => { const { [contentId]: _, ...rest } = p; return rest; });
+      }
+    });
 
-  const handleDocumentUpload = async (contentId: string, file: File) => {
-    try {
-      await coursesAPI.uploadDocument(contentId, file);
-      toast.success("Document uploaded!");
-      loadCourse();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to upload document."));
-    }
-  };
+  const handleDocumentUpload = (contentId: string, file: File) =>
+    run(`upload:${contentId}`, async () => {
+      try {
+        await coursesAPI.uploadDocument(contentId, file);
+        await loadCourse();
+        toast.success("Document uploaded!");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to upload document."));
+      }
+    });
 
-  const handlePublishCourse = async () => {
+  const handlePublishCourse = () => {
     if (!course) return;
-    try {
-      await coursesAPI.togglePublish(course.id);
-      toast.success(`Course ${course.status === "PUBLISHED" ? "unpublished" : "published"}.`);
-      loadCourse();
-    } catch {
-      toast.error("Failed to update course status.");
-    }
+    return run("publish-course", async () => {
+      try {
+        await coursesAPI.togglePublish(course.id);
+        await loadCourse();
+        toast.success(`Course ${course.status === "PUBLISHED" ? "unpublished" : "published"}.`);
+      } catch {
+        toast.error("Failed to update course status.");
+      }
+    });
   };
 
   const toggleSection = (sectionId: string) => {
@@ -250,14 +274,20 @@ export default function CourseEditPage() {
   if (loading) {
     return (
       <AppLayout requiredRole="ADMIN">
-        <div style={{ display: "flex", justifyContent: "center", alignItems: "center", height: 400 }}>
-          <div className="animate-spin" style={{ fontSize: 32 }}>⏳</div>
-        </div>
+        <PageSkeleton cards={0} />
       </AppLayout>
     );
   }
 
-  if (!course) return null;
+  if (!course) {
+    return (
+      <AppLayout requiredRole="ADMIN">
+        <div className="card">
+          <ErrorState title="Couldn't load this course" onRetry={loadCourse} />
+        </div>
+      </AppLayout>
+    );
+  }
 
   return (
     <AppLayout requiredRole="ADMIN">
@@ -284,7 +314,7 @@ export default function CourseEditPage() {
           <Link href={`/courses/${course.slug}`} target="_blank" className="btn btn-secondary">
             <ExternalLink size={16} /> View as learner
           </Link>
-          <button
+          <LoadingButton loading={isBusy("publish-course")}
             className={`btn ${course.status === "PUBLISHED" ? "btn-secondary" : "btn-success"}`}
             onClick={handlePublishCourse}
           >
@@ -293,7 +323,7 @@ export default function CourseEditPage() {
             ) : (
               <><ToggleLeft size={16} /> Publish Course</>
             )}
-          </button>
+          </LoadingButton>
         </div>
       </div>
 
@@ -333,7 +363,7 @@ export default function CourseEditPage() {
                 onKeyDown={(e) => e.key === "Enter" && handleAddSection()}
                 autoFocus
               />
-              <button className="btn btn-primary btn-sm" onClick={handleAddSection}>Add</button>
+              <LoadingButton className="btn btn-primary btn-sm" onClick={handleAddSection} loading={isBusy("add-section")}>Add</LoadingButton>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowAddSection(false)}>Cancel</button>
             </div>
           )}
@@ -379,20 +409,20 @@ export default function CourseEditPage() {
                       >
                         <Pencil size={14} />
                       </button>
-                      <button
+                      <LoadingButton loading={isBusy(`publish-section:${section.id}`)}
                         className="btn btn-ghost btn-icon btn-sm"
                         onClick={() => handleToggleSectionPublish(section.id, section.isPublished)}
                         title={section.isPublished ? "Unpublish" : "Publish"}
                       >
                         {section.isPublished ? <Unlock size={14} color="var(--success)" /> : <Lock size={14} />}
-                      </button>
-                      <button
+                      </LoadingButton>
+                      <LoadingButton loading={isBusy(`delete-section:${section.id}`)}
                         className="btn btn-ghost btn-icon btn-sm"
                         onClick={() => handleDeleteSection(section.id)}
                         title="Delete section"
                       >
                         <Trash2 size={14} color="var(--danger)" />
-                      </button>
+                      </LoadingButton>
                       <button
                         className="btn btn-ghost btn-icon btn-sm"
                         onClick={() => toggleSection(section.id)}
@@ -472,7 +502,7 @@ export default function CourseEditPage() {
                                     style={{ cursor: "pointer" }}
                                     title={content.type === "VIDEO" ? "Upload video" : "Upload document"}
                                   >
-                                    <button
+                                    <LoadingButton loading={isBusy(`upload:${content.id}`)}
                                       type="button"
                                       className="btn btn-secondary btn-sm"
                                       onClick={() => document.getElementById(`file-input-${content.id}`)?.click()}
@@ -480,7 +510,7 @@ export default function CourseEditPage() {
                                     >
                                       <Upload size={12} />
                                       {content.cloudFrontUrl ? "Replace" : "Upload"}
-                                    </button>
+                                    </LoadingButton>
                                     <input
                                       id={`file-input-${content.id}`}
                                       type="file"
@@ -488,6 +518,7 @@ export default function CourseEditPage() {
                                       accept={content.type === "VIDEO" ? "video/*" : ".pdf,.doc,.docx,.ppt,.pptx"}
                                       onChange={(e) => {
                                         const file = e.target.files?.[0];
+                                        e.target.value = ""; // the same file can be chosen again after a failed upload
                                         if (!file) return;
                                         if (content.type === "VIDEO") {
                                           handleVideoUpload(content.id, file);
@@ -511,31 +542,31 @@ export default function CourseEditPage() {
                             <Pencil size={13} />
                           </button>
                           {content.type !== "QUIZ" && (
-                            <button
+                            <LoadingButton loading={isBusy(`isFree:${content.id}`)}
                               className="btn btn-ghost btn-sm"
                               style={{ fontSize: 11, padding: "2px 8px" }}
                               onClick={() => handleToggleContent(content, "isFree")}
                               title={content.isFree ? "Stop offering as a free preview" : "Let visitors watch this lesson for free"}
                             >
                               {content.isFree ? "Remove free preview" : "Make free preview"}
-                            </button>
+                            </LoadingButton>
                           )}
-                          <button
+                          <LoadingButton loading={isBusy(`isPublished:${content.id}`)}
                             className="btn btn-ghost btn-icon btn-sm"
                             onClick={() => handleToggleContent(content, "isPublished")}
                             title={content.isPublished ? "Hide lesson from learners" : "Show lesson to learners"}
                             aria-label={content.isPublished ? `Hide ${content.title}` : `Show ${content.title}`}
                           >
                             {content.isPublished ? <Eye size={13} color="var(--success)" /> : <EyeOff size={13} />}
-                          </button>
-                          <button
+                          </LoadingButton>
+                          <LoadingButton loading={isBusy(`delete-content:${content.id}`)}
                             className="btn btn-ghost btn-icon btn-sm"
                             onClick={() => handleDeleteContent(content.id)}
                             disabled={uploadProgress[content.id] !== undefined}
                             title={uploadProgress[content.id] !== undefined ? "Uploading..." : "Delete"}
                           >
                             <Trash2 size={13} color={uploadProgress[content.id] !== undefined ? "var(--gray-300)" : "var(--danger)"} />
-                          </button>
+                          </LoadingButton>
                         </div>
                       ))}
 
@@ -579,7 +610,7 @@ export default function CourseEditPage() {
                               onKeyDown={(e) => e.key === "Enter" && handleAddContent()}
                               autoFocus
                             />
-                            <button className="btn btn-primary btn-sm" onClick={handleAddContent}>Add</button>
+                            <LoadingButton className="btn btn-primary btn-sm" onClick={handleAddContent} loading={isBusy("add-content")}>Add</LoadingButton>
                             <button className="btn btn-secondary btn-sm" onClick={() => setAddingContent(null)}>Cancel</button>
                           </div>
                           {addingContent.type === "QUIZ" && (

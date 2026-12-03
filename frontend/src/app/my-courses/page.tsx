@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import ErrorState from "@/components/ui/ErrorState";
 import LearnerContentProtection from "@/components/content/LearnerContentProtection";
 import { learnerAPI, usersAPI } from "@/lib/api";
 import Link from "next/link";
@@ -44,14 +45,21 @@ export default function MyCoursesPage() {
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [saved, setSaved] = useState<SavedCourse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<"all" | "active" | "completed" | "saved">("all");
 
-  useEffect(() => {
+  const load = useCallback(() =>
     Promise.all([
       usersAPI.getEnrollments().then((res) => setEnrollments((res.data.data as Enrollment[]).filter((e) => e.status !== "REFUNDED"))),
       learnerAPI.bookmarks().then((res) => setSaved(res.data.data)).catch(() => {}),
-    ]).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+    ])
+      .then(() => setFailed(false))
+      .catch(() => setFailed(true)) // shown as an error with Retry, not as "no courses"
+      .finally(() => setLoading(false)), []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const filtered = enrollments.filter((e) => {
     if (filter === "active") return e.status === "ACTIVE";
@@ -75,7 +83,7 @@ export default function MyCoursesPage() {
         <div className="page-header">
           <div>
             <h1 className="page-title">My Courses</h1>
-            <p className="page-subtitle">{enrollments.length} course{enrollments.length !== 1 ? "s" : ""} enrolled</p>
+            {!failed && <p className="page-subtitle">{enrollments.length} course{enrollments.length !== 1 ? "s" : ""} enrolled</p>}
           </div>
         </div>
 
@@ -97,7 +105,11 @@ export default function MyCoursesPage() {
           ))}
         </div>
 
-        {loading ? (
+        {failed && !loading ? (
+          <div className="card">
+            <ErrorState title="Couldn't load your courses" onRetry={load} />
+          </div>
+        ) : loading ? (
           <div className="my-course-grid">
             {[1, 2, 3].map((i) => (
               <div key={i} className="card" style={{ overflow: "hidden" }}>

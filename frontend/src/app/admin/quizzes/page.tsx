@@ -8,6 +8,8 @@ import { quizAPI } from "@/lib/api";
 import { isAxiosError } from "axios";
 import toast from "react-hot-toast";
 import { Plus, HelpCircle, Clock, Trash2, Edit } from "lucide-react";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Quiz {
   id: string;
@@ -30,6 +32,7 @@ export default function AdminQuizzesPage() {
   const router = useRouter();
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
+  const { run, isBusy } = useBusy();
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", timeLimit: "30", passingScore: "60", maxAttempts: "1" });
   const [saving, setSaving] = useState(false);
@@ -62,16 +65,18 @@ export default function AdminQuizzesPage() {
     }
   };
 
-  const handleDelete = async (q: Quiz) => {
+  const handleDelete = (q: Quiz) => {
     const usage = q._count.contents ? ` It is used in ${q._count.contents} course lesson(s), which will be unlinked.` : "";
     if (!confirm(`Delete quiz "${q.title}" and all its attempts?${usage}`)) return;
-    try {
-      await quizAPI.delete(q.id);
-      toast.success("Quiz deleted.");
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, "Failed to delete quiz."));
-    }
+    return run(`delete:${q.id}`, async () => {
+      try {
+        await quizAPI.delete(q.id);
+        toast.success("Quiz deleted.");
+        await load();
+      } catch (err) {
+        toast.error(errMsg(err, "Failed to delete quiz."));
+      }
+    });
   };
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -146,9 +151,9 @@ export default function AdminQuizzesPage() {
                     <Link href={`/admin/quizzes/${q.id}`}>
                       <button className="btn btn-ghost btn-icon btn-sm" title="Edit"><Edit size={14} /></button>
                     </Link>
-                    <button className="btn btn-ghost btn-icon btn-sm" title="Delete" onClick={() => handleDelete(q)}>
+                    <LoadingButton loading={isBusy(`delete:${q.id}`)} className="btn btn-ghost btn-icon btn-sm" title="Delete" onClick={() => handleDelete(q)}>
                       <Trash2 size={14} color="var(--danger)" />
-                    </button>
+                    </LoadingButton>
                   </td>
                 </tr>
               ))}

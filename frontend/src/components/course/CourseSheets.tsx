@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { FileSpreadsheet, Pencil, Plus, Trash2, X } from "lucide-react";
 import { apiErrorMessage, sheetsAPI, type CourseSheet, type SheetColumn, type SheetRow } from "@/lib/api";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 // Learner: their own copy of each course sheet (e.g. a daily diary). Only they and admins see their rows.
 const today = () => {
@@ -16,6 +18,7 @@ const formatWhen = (iso: string) => new Date(iso).toLocaleString("en-IN", { date
 
 function SheetEditor({ sheet }: { sheet: CourseSheet }) {
   const [rows, setRows] = useState<SheetRow[] | null>(null);
+  const { run, isBusy } = useBusy();
   const [draft, setDraft] = useState<Record<string, string>>(() => blankRow(sheet.columns));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -69,16 +72,18 @@ function SheetEditor({ sheet }: { sheet: CourseSheet }) {
     if (typeof window !== "undefined") document.getElementById(`sheet-form-${sheet.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
-  const remove = async (row: SheetRow) => {
+  const remove = (row: SheetRow) => {
     if (!confirm("Delete this entry?")) return;
-    try {
-      await sheetsAPI.deleteRow(sheet.id, row.id);
-      setRows((prev) => (prev || []).filter((r) => r.id !== row.id));
-      if (editingId === row.id) resetDraft();
-      toast.success("Entry deleted.");
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Could not delete the entry."));
-    }
+    return run(`delete:${row.id}`, async () => {
+      try {
+        await sheetsAPI.deleteRow(sheet.id, row.id);
+        setRows((prev) => (prev || []).filter((r) => r.id !== row.id));
+        if (editingId === row.id) resetDraft();
+        toast.success("Entry deleted.");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Could not delete the entry."));
+      }
+    });
   };
 
   return (
@@ -135,7 +140,7 @@ function SheetEditor({ sheet }: { sheet: CourseSheet }) {
                     <td style={{ whiteSpace: "nowrap", color: "var(--gray-500)" }}>{formatWhen(r.createdAt)}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <button className="btn btn-ghost btn-icon btn-sm" onClick={() => startEdit(r)} title="Edit" aria-label="Edit entry"><Pencil size={13} /></button>
-                      <button className="btn btn-ghost btn-icon btn-sm" onClick={() => remove(r)} title="Delete" aria-label="Delete entry"><Trash2 size={13} color="var(--danger)" /></button>
+                      <LoadingButton loading={isBusy(`delete:${r.id}`)} className="btn btn-ghost btn-icon btn-sm" onClick={() => remove(r)} title="Delete" aria-label="Delete entry"><Trash2 size={13} color="var(--danger)" /></LoadingButton>
                     </td>
                   </tr>
                 ))}

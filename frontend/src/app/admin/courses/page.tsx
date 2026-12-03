@@ -2,12 +2,16 @@
 
 import { useEffect, useState, useCallback } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
+import ErrorState from "@/components/ui/ErrorState";
 import { coursesAPI } from "@/lib/api";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import {
   Plus, Search, Edit, Trash2, ToggleLeft, ToggleRight, Users,
 } from "lucide-react";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface Course {
   id: string;
@@ -25,48 +29,53 @@ interface Course {
 export default function AdminCoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const { run, isBusy } = useBusy();
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const limit = 15;
 
   const fetchCourses = useCallback(() => {
-    return coursesAPI.adminGetAll({ page, limit, search, status })
+    return coursesAPI.adminGetAll({ page, limit, search: debouncedSearch, status })
       .then((res) => {
         setCourses(res.data.data.courses);
         setTotal(res.data.data.pagination.total);
+        setFailed(false);
       })
-      .catch(() => {
-        toast.error("Failed to load courses.");
-      })
+      .catch(() => setFailed(true))
       .finally(() => {
         setLoading(false);
       });
-  }, [page, search, status]);
+  }, [page, debouncedSearch, status]);
 
   useEffect(() => { fetchCourses(); }, [fetchCourses]);
 
-  const handleDelete = async (id: string, title: string) => {
+  const handleDelete = (id: string, title: string) => {
     if (!confirm(`Delete "${title}"? This action cannot be undone.`)) return;
-    try {
-      await coursesAPI.delete(id);
-      toast.success("Course deleted.");
-      fetchCourses();
-    } catch {
-      toast.error("Failed to delete course.");
-    }
+    return run(`delete:${id}`, async () => {
+      try {
+        await coursesAPI.delete(id);
+        toast.success("Course deleted.");
+        await fetchCourses();
+      } catch {
+        toast.error("Failed to delete course.");
+      }
+    });
   };
 
-  const handleTogglePublish = async (id: string, currentStatus: string) => {
-    try {
-      await coursesAPI.togglePublish(id);
-      toast.success(`Course ${currentStatus === "PUBLISHED" ? "unpublished" : "published"}.`);
-      fetchCourses();
-    } catch {
-      toast.error("Failed to update status.");
-    }
-  };
+  const handleTogglePublish = (id: string, currentStatus: string) =>
+    run(`publish:${id}`, async () => {
+      try {
+        await coursesAPI.togglePublish(id);
+        toast.success(`Course ${currentStatus === "PUBLISHED" ? "unpublished" : "published"}.`);
+        await fetchCourses();
+      } catch {
+        toast.error("Failed to update status.");
+      }
+    });
 
   const getStatusBadge = (status: string) => {
     if (status === "PUBLISHED") return <span className="badge badge-success">Published</span>;
@@ -148,6 +157,12 @@ export default function AdminCoursesPage() {
                   ))}
                 </tr>
               ))
+            ) : failed ? (
+              <tr>
+                <td colSpan={6}>
+                  <ErrorState title="Couldn't load courses" onRetry={fetchCourses} />
+                </td>
+              </tr>
             ) : courses.length === 0 ? (
               <tr>
                 <td colSpan={6}>
@@ -221,22 +236,22 @@ export default function AdminCoursesPage() {
                           <Edit size={15} />
                         </button>
                       </Link>
-                      <button
+                      <LoadingButton loading={isBusy(`publish:${course.id}`)}
                         className="btn btn-ghost btn-icon btn-sm"
                         title={course.status === "PUBLISHED" ? "Unpublish" : "Publish"}
                         onClick={() => handleTogglePublish(course.id, course.status)}
                         style={{ color: course.status === "PUBLISHED" ? "var(--success)" : "var(--gray-400)" }}
                       >
                         {course.status === "PUBLISHED" ? <ToggleRight size={18} /> : <ToggleLeft size={18} />}
-                      </button>
-                      <button
+                      </LoadingButton>
+                      <LoadingButton loading={isBusy(`delete:${course.id}`)}
                         className="btn btn-ghost btn-icon btn-sm"
                         title="Delete"
                         onClick={() => handleDelete(course.id, course.title)}
                         style={{ color: "var(--danger)" }}
                       >
                         <Trash2 size={15} />
-                      </button>
+                      </LoadingButton>
                     </div>
                   </td>
                 </tr>

@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
+import ErrorState from "@/components/ui/ErrorState";
 import { usersAPI, apiErrorMessage, displayLogin } from "@/lib/api";
 import Link from "next/link";
 import toast from "react-hot-toast";
@@ -9,6 +11,8 @@ import {
   Plus, Search, Edit, Trash2, UserCheck, UserX, Shield, User,
 } from "lucide-react";
 import { useNow } from "@/lib/useNow";
+import { useBusy } from "@/lib/useBusy";
+import LoadingButton from "@/components/ui/LoadingButton";
 
 interface User {
   id: string;
@@ -27,7 +31,10 @@ export default function AdminUsersPage() {
   const now = useNow();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const { run, isBusy } = useBusy();
+  const [failed, setFailed] = useState(false);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [role, setRole] = useState("");
   const [isActive, setIsActive] = useState("");
   const [page, setPage] = useState(1);
@@ -36,21 +43,20 @@ export default function AdminUsersPage() {
 
   const fetchUsers = useCallback(() => {
     const params: Record<string, string | number> = { page, limit };
-    if (search) params.search = search;
+    if (debouncedSearch) params.search = debouncedSearch;
     if (role) params.role = role;
     if (isActive !== "") params.isActive = isActive;
     return usersAPI.getAll(params)
       .then((res) => {
         setUsers(res.data.data.users);
         setTotal(res.data.data.pagination.total);
+        setFailed(false);
       })
-      .catch(() => {
-        toast.error("Failed to load users.");
-      })
+      .catch(() => setFailed(true))
       .finally(() => {
         setLoading(false);
       });
-  }, [page, search, role, isActive]);
+  }, [page, debouncedSearch, role, isActive]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
 
@@ -76,25 +82,29 @@ export default function AdminUsersPage() {
     return formatDate(dateStr);
   };
 
-  const handleToggleActive = async (id: string, currentStatus: boolean) => {
-    try {
-      await usersAPI.update(id, { isActive: !currentStatus });
-      toast.success(`User ${currentStatus ? "deactivated" : "activated"}.`);
-      fetchUsers();
-    } catch {
-      toast.error("Failed to update user.");
-    }
+  const handleToggleActive = (id: string, currentStatus: boolean) => {
+    return run(`active:${id}`, async () => {
+      try {
+        await usersAPI.update(id, { isActive: !currentStatus });
+        toast.success(`User ${currentStatus ? "deactivated" : "activated"}.`);
+        await fetchUsers();
+      } catch {
+        toast.error("Failed to update user.");
+      }
+    });
   };
 
-  const handleDelete = async (id: string, name: string) => {
+  const handleDelete = (id: string, name: string) => {
     if (!confirm(`Delete user "${name}"? This cannot be undone.`)) return;
-    try {
-      await usersAPI.delete(id);
-      toast.success("User deleted.");
-      fetchUsers();
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Failed to delete user."));
-    }
+    return run(`delete:${id}`, async () => {
+      try {
+        await usersAPI.delete(id);
+        toast.success("User deleted.");
+        await fetchUsers();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to delete user."));
+      }
+    });
   };
 
   function formatDate(dateStr?: string) {
@@ -181,6 +191,12 @@ export default function AdminUsersPage() {
                   ))}
                 </tr>
               ))
+            ) : failed ? (
+              <tr>
+                <td colSpan={7}>
+                  <ErrorState title="Couldn't load users" onRetry={fetchUsers} />
+                </td>
+              </tr>
             ) : users.length === 0 ? (
               <tr>
                 <td colSpan={7}>
@@ -245,7 +261,7 @@ export default function AdminUsersPage() {
                           <Edit size={15} />
                         </button>
                       </Link>
-                      <button
+                      <LoadingButton loading={isBusy(`active:${user.id}`)}
                         className="btn btn-ghost btn-icon btn-sm"
                         title={user.isActive ? "Deactivate" : "Activate"}
                         onClick={() => handleToggleActive(user.id, user.isActive)}
@@ -254,14 +270,14 @@ export default function AdminUsersPage() {
                           ? <UserX size={15} color="var(--danger)" />
                           : <UserCheck size={15} color="var(--success)" />
                         }
-                      </button>
-                      <button
+                      </LoadingButton>
+                      <LoadingButton loading={isBusy(`delete:${user.id}`)}
                         className="btn btn-ghost btn-icon btn-sm"
                         title="Delete"
                         onClick={() => handleDelete(user.id, `${user.firstName} ${user.lastName}`)}
                       >
                         <Trash2 size={15} color="var(--danger)" />
-                      </button>
+                      </LoadingButton>
                     </div>
                   </td>
                 </tr>
