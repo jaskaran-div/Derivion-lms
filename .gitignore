@@ -28,3 +28,6 @@
 
 # Output of deploy/inspect-server.sh (shared by hand, never committed)
 server-inspection.txt
+
+# Local test-account logins for post-deploy tests (never committed)
+.test-accounts.env
