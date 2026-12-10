@@ -119,6 +119,14 @@ export default function CourseDetailPage() {
       goToLogin();
       return;
     }
+    if (content.isLocked) {
+      toast(content.lockReason || "This lesson is locked.", { icon: "🔒" });
+      return;
+    }
+    if (content.type === "ASSIGNMENT") {
+      router.push(`/assignments/${content.id}`);
+      return;
+    }
     if (content.type === "QUIZ") {
       if (!content.assessmentId) {
         toast.error("This quiz is not available yet.");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import AppLayout from "@/components/layout/AppLayout";
 import { quizAPI } from "@/lib/api";
@@ -20,6 +20,7 @@ interface Question {
   explanation?: string | null;
   points: number;
   order: number;
+  tag?: string | null;
 }
 
 interface Quiz {
@@ -33,6 +34,13 @@ interface Quiz {
   shuffleOptions: boolean;
   showResultsAfter: boolean;
   isPublished: boolean;
+  questionsPerAttempt?: number | null;
+  spreadAcrossTags: boolean;
+  minHoursBetweenAttempts?: number | null;
+  cooldownDaysAfterFinalFail?: number | null;
+  oneQuestionAtATime: boolean;
+  requireDeclaration: boolean;
+  declarationText?: string | null;
   questions: Question[];
   contents: { id: string; title: string; section: { title: string; course: { id: string; title: string } } }[];
 }
@@ -46,11 +54,19 @@ interface Attempt {
   tabSwitches: number;
   autoSubmitted: boolean;
   timeTaken?: number | null;
+  startedAt: string;
   completedAt: string;
+  isDrawn?: boolean;
+  declarationAcceptedAt?: string | null;
+  ipAddress?: string | null;
+  submitIp?: string | null;
+  userAgent?: string | null;
+  questionTimes?: Record<string, number> | null;
+  questionOrder?: { questionId: string }[] | null;
   user: { firstName: string; lastName: string; email: string };
 }
 
-const emptyQuestion = { text: "", options: ["", "", "", ""], correctAnswer: -1, explanation: "", points: "1" };
+const emptyQuestion = { text: "", options: ["", "", "", ""], correctAnswer: -1, explanation: "", points: "1", tag: "" };
 type QuestionForm = typeof emptyQuestion;
 
 const errMsg = (err: unknown, fallback: string) =>
@@ -58,6 +74,14 @@ const errMsg = (err: unknown, fallback: string) =>
 
 const fmtDuration = (s?: number | null) => (s == null ? "—" : `${Math.floor(s / 60)}m ${s % 60}s`);
 const letter = (i: number) => String.fromCharCode(65 + i);
+const fmtDateTime = (d?: string | null) => (d ? new Date(d).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—");
+// Short device description from a user-agent string
+const device = (ua?: string | null) => {
+  if (!ua) return "—";
+  const os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Mac OS/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "Other";
+  const br = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  return `${br} · ${os}`;
+};
 
 export default function QuizEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -68,7 +92,10 @@ export default function QuizEditorPage() {
   const [settings, setSettings] = useState({
     title: "", description: "", timeLimit: "", passingScore: "60", maxAttempts: "1",
     shuffleQuestions: false, shuffleOptions: false, showResultsAfter: true,
+    questionsPerAttempt: "", spreadAcrossTags: false, minHoursBetweenAttempts: "", cooldownDaysAfterFinalFail: "",
+    oneQuestionAtATime: false, requireDeclaration: false, declarationText: "",
   });
+  const [openAttempt, setOpenAttempt] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [qForm, setQForm] = useState<QuestionForm>(emptyQuestion);
@@ -90,6 +117,13 @@ export default function QuizEditorPage() {
           shuffleQuestions: q.shuffleQuestions,
           shuffleOptions: q.shuffleOptions,
           showResultsAfter: q.showResultsAfter,
+          questionsPerAttempt: q.questionsPerAttempt ? String(q.questionsPerAttempt) : "",
+          spreadAcrossTags: q.spreadAcrossTags,
+          minHoursBetweenAttempts: q.minHoursBetweenAttempts ? String(q.minHoursBetweenAttempts) : "",
+          cooldownDaysAfterFinalFail: q.cooldownDaysAfterFinalFail ? String(q.cooldownDaysAfterFinalFail) : "",
+          oneQuestionAtATime: q.oneQuestionAtATime,
+          requireDeclaration: q.requireDeclaration,
+          declarationText: q.declarationText || "",
         });
       })
       .catch(() => {
@@ -109,7 +143,14 @@ export default function QuizEditorPage() {
   const saveSettings = async () => {
     setSavingSettings(true);
     try {
-      await quizAPI.update(id, { ...settings, timeLimit: settings.timeLimit || "0" });
+      await quizAPI.update(id, {
+        ...settings,
+        timeLimit: settings.timeLimit || "0",
+        // Empty = no limit / every question
+        questionsPerAttempt: settings.questionsPerAttempt || "0",
+        minHoursBetweenAttempts: settings.minHoursBetweenAttempts || "0",
+        cooldownDaysAfterFinalFail: settings.cooldownDaysAfterFinalFail || "0",
+      });
       toast.success("Settings saved.");
       load();
     } catch (err) {
@@ -141,6 +182,7 @@ export default function QuizEditorPage() {
       correctAnswer: Number(q.correctAnswer),
       explanation: q.explanation || "",
       points: String(q.points),
+      tag: q.tag || "",
     });
   };
 
@@ -230,7 +272,7 @@ export default function QuizEditorPage() {
           </button>
         )}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 140px 120px", gap: 12 }}>
         <div className="form-group">
           <label className="form-label">Explanation (shown after submission)</label>
           <input className="form-control" value={qForm.explanation} onChange={(e) => setQForm({ ...qForm, explanation: e.target.value })} />
@@ -239,6 +281,11 @@ export default function QuizEditorPage() {
           <label className="form-label">Marks</label>
           <input type="number" min={1} className="form-control" value={qForm.points} onChange={(e) => setQForm({ ...qForm, points: e.target.value })} />
         </div>
+      </div>
+      <div className="form-group" style={{ maxWidth: 260 }}>
+        <label className="form-label">Tag (optional)</label>
+        <input className="form-control" value={qForm.tag} maxLength={50} placeholder="e.g. AC 1.1" onChange={(e) => setQForm({ ...qForm, tag: e.target.value })} />
+        <div className="form-hint">Assessment criterion. Used to spread a random draw across tags.</div>
       </div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <button className="btn btn-secondary btn-sm" onClick={() => setEditingId(null)}>Cancel</button>
@@ -317,6 +364,7 @@ export default function QuizEditorPage() {
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                   <div style={{ fontWeight: 600, fontSize: 15 }}>
                     Q{i + 1}. {q.text}
+                    {q.tag && <span className="badge badge-gray" style={{ marginLeft: 8, fontSize: 11 }}>{q.tag}</span>}
                     <span style={{ fontWeight: 400, fontSize: 12, color: "var(--gray-400)", marginLeft: 8 }}>
                       {q.points} mark{q.points !== 1 ? "s" : ""}
                     </span>
@@ -404,6 +452,47 @@ export default function QuizEditorPage() {
                 {label}
               </label>
             ))}
+            <div style={{ fontSize: 14, fontWeight: 600, margin: "18px 0 10px" }}>Question draw</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
+              <div className="form-group">
+                <label className="form-label">Questions per attempt</label>
+                <input type="number" min={0} className="form-control" value={settings.questionsPerAttempt} placeholder={`All (${quiz.questions.length})`} onChange={(e) => setSettings({ ...settings, questionsPerAttempt: e.target.value })} />
+                <div className="form-hint">Random questions from the bank for each attempt. Empty = all questions. Score = correct ÷ questions drawn.</div>
+              </div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14, marginBottom: 10, cursor: "pointer" }}>
+              <input type="checkbox" checked={settings.spreadAcrossTags} onChange={(e) => setSettings({ ...settings, spreadAcrossTags: e.target.checked })} style={{ width: 16, height: 16, accentColor: "var(--primary)" }} />
+              Spread draw evenly across tags
+            </label>
+
+            <div style={{ fontSize: 14, fontWeight: 600, margin: "18px 0 10px" }}>Attempt rules</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
+              <div className="form-group">
+                <label className="form-label">Minimum hours between attempts</label>
+                <input type="number" min={0} className="form-control" value={settings.minHoursBetweenAttempts} placeholder="No limit" onChange={(e) => setSettings({ ...settings, minHoursBetweenAttempts: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Cooldown days after final failed attempt</label>
+                <input type="number" min={0} className="form-control" value={settings.cooldownDaysAfterFinalFail} placeholder="None" onChange={(e) => setSettings({ ...settings, cooldownDaysAfterFinalFail: e.target.value })} />
+                <div className="form-hint">After the last allowed attempt fails, the learner can start again (all attempts) once this has passed.</div>
+              </div>
+            </div>
+            {([
+              ["oneQuestionAtATime", "One question at a time, no going back"],
+              ["requireDeclaration", "Require declaration before starting"],
+            ] as const).map(([key, label]) => (
+              <label key={key} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14, marginBottom: 10, cursor: "pointer" }}>
+                <input type="checkbox" checked={settings[key]} onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })} style={{ width: 16, height: 16, accentColor: "var(--primary)" }} />
+                {label}
+              </label>
+            ))}
+            {settings.requireDeclaration && (
+              <div className="form-group">
+                <label className="form-label">Declaration text</label>
+                <textarea className="form-control" rows={3} value={settings.declarationText} placeholder="I confirm that I will complete this assessment on my own, without help from other people or materials that are not allowed." onChange={(e) => setSettings({ ...settings, declarationText: e.target.value })} />
+                <div className="form-hint">The learner must tick this before starting. The acceptance time is stored with the attempt.</div>
+              </div>
+            )}
             <div className="form-hint" style={{ marginBottom: 16 }}>
               Always on: timer enforced by the server (survives refresh), answers autosaved, tab/window switches recorded, copy &amp; right-click blocked.
             </div>
@@ -453,12 +542,16 @@ export default function QuizEditorPage() {
                   <th>Result</th>
                   <th>Time Taken</th>
                   <th>Tab Switches</th>
+                  <th>Started</th>
                   <th>Submitted</th>
+                  <th>IP / Device</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
                 {attempts.map((a) => (
-                  <tr key={a.id}>
+                  <Fragment key={a.id}>
+                  <tr>
                     <td>
                       <div style={{ fontWeight: 600 }}>{a.user.firstName} {a.user.lastName}</div>
                       <div style={{ fontSize: 12, color: "var(--gray-400)" }}>{a.user.email}</div>
@@ -467,8 +560,46 @@ export default function QuizEditorPage() {
                     <td><span className={`badge ${a.isPassed ? "badge-success" : "badge-danger"}`}>{a.isPassed ? "Passed" : "Failed"}</span></td>
                     <td>{fmtDuration(a.timeTaken)}{a.autoSubmitted && <span className="badge badge-gray" style={{ marginLeft: 6, fontSize: 10 }}>auto-submitted</span>}</td>
                     <td style={{ color: a.tabSwitches > 0 ? "var(--danger)" : undefined, fontWeight: a.tabSwitches > 0 ? 600 : undefined }}>{a.tabSwitches}</td>
-                    <td style={{ fontSize: 13 }}>{new Date(a.completedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
+                    <td style={{ fontSize: 13 }}>{fmtDateTime(a.startedAt)}</td>
+                    <td style={{ fontSize: 13 }}>{fmtDateTime(a.completedAt)}</td>
+                    <td style={{ fontSize: 12 }}>
+                      <div>{a.ipAddress || "—"}{a.submitIp && a.submitIp !== a.ipAddress ? ` → ${a.submitIp}` : ""}</div>
+                      <div style={{ color: "var(--gray-400)" }} title={a.userAgent || ""}>{device(a.userAgent)}</div>
+                    </td>
+                    <td>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setOpenAttempt(openAttempt === a.id ? null : a.id)}>
+                        {openAttempt === a.id ? "Hide" : "Details"}
+                      </button>
+                    </td>
                   </tr>
+                  {openAttempt === a.id && (
+                    <tr>
+                      <td colSpan={9} style={{ background: "var(--gray-50)" }}>
+                        <div style={{ fontSize: 12, color: "var(--gray-500)", marginBottom: 8 }}>
+                          {a.isDrawn ? "Random draw" : "All questions"}
+                          {a.declarationAcceptedAt && ` · declaration accepted ${fmtDateTime(a.declarationAcceptedAt)}`}
+                          {a.userAgent && ` · ${a.userAgent}`}
+                        </div>
+                        <table style={{ width: "100%", fontSize: 13 }}>
+                          <thead><tr><th style={{ textAlign: "left" }}>Question</th><th style={{ textAlign: "left" }}>Tag</th><th style={{ textAlign: "right" }}>Time spent</th></tr></thead>
+                          <tbody>
+                            {(a.questionOrder || []).map((o, qi) => {
+                              const q = quiz.questions.find((x) => x.id === o.questionId);
+                              const secs = a.questionTimes?.[o.questionId];
+                              return (
+                                <tr key={o.questionId}>
+                                  <td>{qi + 1}. {q ? q.text : "(deleted question)"}</td>
+                                  <td>{q?.tag || "—"}</td>
+                                  <td style={{ textAlign: "right" }}>{secs == null ? "—" : fmtDuration(secs)}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

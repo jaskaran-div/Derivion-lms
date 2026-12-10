@@ -103,9 +103,10 @@ export default function CourseContentList({ course, canAccess, activeId, complet
                     section.contents.map((content, i) => {
                       const isActive = activeId === content.id;
                       const isDone = completedIds.has(content.id);
-                      const isLocked = !content.isFree && !canAccess;
-                      // Quizzes complete only by passing; other lessons can be ticked off by hand
-                      const canToggle = canAccess && content.type !== "QUIZ";
+                      const prereqLocked = canAccess && !!content.isLocked;
+                      const isLocked = (!content.isFree && !canAccess) || prereqLocked;
+                      // Quizzes and assignments complete only by passing; other lessons can be ticked off by hand
+                      const canToggle = canAccess && !prereqLocked && content.type !== "QUIZ" && content.type !== "ASSIGNMENT";
                       return (
                         <div
                           key={content.id}
@@ -127,6 +128,9 @@ export default function CourseContentList({ course, canAccess, activeId, complet
                                 <span className="badge badge-success" style={{ fontSize: 10, padding: "1px 6px" }}>Preview</span>
                               )}
                             </div>
+                            {prereqLocked && content.lockReason && (
+                              <div style={{ fontSize: 11, color: "var(--gray-500)", marginTop: 2 }}>🔒 {content.lockReason}</div>
+                            )}
                           </div>
 
                           <div className="lecture-status-icon">

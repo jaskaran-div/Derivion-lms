@@ -39,6 +39,15 @@ interface QuizInfo {
   hasPassed: boolean;
   inProgressAttemptId: string | null;
   attempts: AttemptSummary[];
+  isDrawn?: boolean;
+  oneQuestionAtATime?: boolean;
+  requireDeclaration?: boolean;
+  declarationText?: string | null;
+  minHoursBetweenAttempts?: number | null;
+  cooldownDaysAfterFinalFail?: number | null;
+  canStart?: boolean;
+  blockedCode?: "GAP" | "COOLDOWN" | "NO_ATTEMPTS" | null;
+  nextAvailableAt?: string | null;
 }
 
 interface ExamQuestion {
@@ -62,6 +71,7 @@ interface ReviewItem {
 interface Result extends AttemptSummary {
   passingScore: number;
   attemptsLeft: number;
+  nextAvailableAt?: string | null;
   review: ReviewItem[] | null;
 }
 
@@ -78,6 +88,7 @@ const fmtClock = (s: number) => {
 };
 const fmtDuration = (s?: number | null) => (s == null ? "—" : `${Math.floor(s / 60)}m ${s % 60}s`);
 const letter = (i: number) => String.fromCharCode(65 + i);
+const fmtWhen = (d: string) => new Date(d).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 
 function AssessmentInner() {
   const { id } = useParams<{ id: string }>();
@@ -102,6 +113,15 @@ function AssessmentInner() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [declared, setDeclared] = useState(false);
+  // One question at a time: the server sends only the current question
+  const [sequential, setSequential] = useState(false);
+  const [seqIndex, setSeqIndex] = useState(0);
+  const [seqTotal, setSeqTotal] = useState(0);
+  const [advancing, setAdvancing] = useState(false);
+  // Seconds spent on each question (sent with saves; the server never lets it shrink)
+  const timesRef = useRef<Record<string, number>>({});
+  const shownRef = useRef<{ id: string; at: number } | null>(null);
 
   // Refs so timers/listeners always see the latest values
   const answersRef = useRef(answers);
@@ -109,6 +129,17 @@ function AssessmentInner() {
   const submittedRef = useRef(false);
   useEffect(() => { answersRef.current = answers; }, [answers]);
   useEffect(() => { tabRef.current = tabSwitches; }, [tabSwitches]);
+
+  // Close the timing of the question on screen and return the totals
+  const questionTimes = useCallback(() => {
+    const s = shownRef.current;
+    if (s) {
+      const now = Date.now();
+      timesRef.current[s.id] = (timesRef.current[s.id] || 0) + Math.round((now - s.at) / 1000);
+      shownRef.current = { id: s.id, at: now };
+    }
+    return { ...timesRef.current };
+  }, []);
 
   const loadInfo = useCallback(() => {
     return quizAPI.getInfo(id, contentId)
@@ -129,10 +160,15 @@ function AssessmentInner() {
   const startExam = async () => {
     setStarting(true);
     try {
-      const res = await quizAPI.start(id, contentId ?? info?.content?.id);
+      const res = await quizAPI.start(id, contentId ?? info?.content?.id, declared);
       const d = res.data.data;
       setAttemptId(d.attemptId);
       setQuestions(d.questions);
+      setSequential(!!d.sequential);
+      setSeqIndex(d.currentIndex || 0);
+      setSeqTotal(d.totalQuestions || d.questions.length);
+      timesRef.current = {};
+      shownRef.current = null;
       setAnswers(d.answers || {});
       setTabSwitches(d.tabSwitches || 0);
       setCurrent(0);
@@ -165,6 +201,7 @@ function AssessmentInner() {
       const res = await quizAPI.submit(attemptId, {
         answers: answersRef.current,
         tabSwitches: tabRef.current,
+        questionTimes: questionTimes(),
         autoSubmitted: auto,
       });
       const r: Result = res.data.data;
@@ -180,7 +217,39 @@ function AssessmentInner() {
     } finally {
       setSubmitting(false);
     }
-  }, [attemptId]);
+  }, [attemptId, questionTimes]);
+
+  // Start timing whichever question is on screen
+  useEffect(() => {
+    if (phase !== "exam") return;
+    const q = questions[current];
+    if (!q) return;
+    questionTimes(); // closes the previous question's time
+    shownRef.current = { id: q.id, at: Date.now() };
+  }, [phase, current, questions, questionTimes]);
+
+  // One question at a time: lock in this answer and fetch the next question
+  const nextSequential = async () => {
+    const q = questions[0];
+    if (!attemptId || !q) return;
+    setAdvancing(true);
+    try {
+      const res = await quizAPI.answer(attemptId, { questionId: q.id, answer: answersRef.current[q.id] ?? null, tabSwitches: tabRef.current });
+      const d = res.data.data;
+      shownRef.current = null;
+      setAnswers({});
+      setQuestions(d.questions);
+      setSeqIndex(d.currentIndex);
+      setCurrent(0);
+    } catch (err) {
+      const d = isAxiosError(err) ? err.response?.data : null;
+      if (d?.expired) submit(true);
+      else if (d?.data?.questions) { setQuestions(d.data.questions); setSeqIndex(d.data.currentIndex); setAnswers({}); }
+      else toast.error(errMsg(err, "Could not save your answer. Check your connection and try again."));
+    } finally {
+      setAdvancing(false);
+    }
+  };
 
   // Countdown
   useEffect(() => {
@@ -200,13 +269,13 @@ function AssessmentInner() {
     if (!attemptId || submittedRef.current) return;
     setSaveState("saving");
     try {
-      await quizAPI.save(attemptId, { answers: answersRef.current, tabSwitches: tabRef.current });
+      await quizAPI.save(attemptId, { answers: answersRef.current, tabSwitches: tabRef.current, questionTimes: questionTimes() });
       setSaveState("saved");
     } catch (err) {
       if (isAxiosError(err) && err.response?.data?.expired) submit(true);
       else setSaveState("error");
     }
-  }, [attemptId, submit]);
+  }, [attemptId, submit, questionTimes]);
 
   useEffect(() => {
     if (phase !== "exam") return;
@@ -250,6 +319,30 @@ function AssessmentInner() {
   const backToCourse = () => (info.content ? router.push(`/courses/${info.content.course.slug}`) : router.back());
 
   // ==================== RESULT ====================
+  if (phase === "result" && result && !result.review) {
+    // "Show correct answers" is off: score and result only
+    return (
+      <div style={{ maxWidth: 760, margin: "0 auto" }}>
+        <div className="card" style={{ textAlign: "center", padding: 32, marginBottom: 20, border: `2px solid ${result.isPassed ? "var(--success)" : "var(--danger)"}` }}>
+          <div style={{ fontSize: 40, fontWeight: 800 }}>{result.score.toFixed(1)}%</div>
+          <div style={{ marginTop: 10 }}>
+            <span className={`badge ${result.isPassed ? "badge-success" : "badge-danger"}`} style={{ fontSize: 15, padding: "6px 14px" }}>
+              {result.isPassed ? "Pass" : "Not yet met"}
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 20, flexWrap: "wrap" }}>
+            <button className="btn btn-secondary" onClick={backToCourse}><ArrowLeft size={16} /> Back to course</button>
+            {result.attemptsLeft > 0 && !result.isPassed && !result.nextAvailableAt && (
+              <button className="btn btn-primary" onClick={() => { setPhase("info"); setResult(null); loadInfo(); }}>
+                Try again ({result.attemptsLeft} left)
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (phase === "result" && result) {
     return (
       <div style={{ maxWidth: 760, margin: "0 auto" }}>
@@ -265,7 +358,7 @@ function AssessmentInner() {
           {result.autoSubmitted && <div className="badge badge-gray" style={{ marginTop: 10 }}>Auto-submitted when time ran out</div>}
           <div style={{ display: "flex", gap: 10, justifyContent: "center", marginTop: 20, flexWrap: "wrap" }}>
             <button className="btn btn-secondary" onClick={backToCourse}><ArrowLeft size={16} /> Back to course</button>
-            {result.attemptsLeft > 0 && !result.isPassed && (
+            {result.attemptsLeft > 0 && !result.isPassed && !result.nextAvailableAt && (
               <button className="btn btn-primary" onClick={() => { setPhase("info"); setResult(null); loadInfo(); }}>
                 Try again ({result.attemptsLeft} left)
               </button>
@@ -316,6 +409,10 @@ function AssessmentInner() {
     const q = questions[current];
     const answeredCount = questions.filter((x) => answers[x.id] !== undefined).length;
     const unanswered = questions.length - answeredCount;
+    if (!q) return <div className="skeleton" style={{ maxWidth: 760, margin: "0 auto", height: 240, borderRadius: 16 }} />;
+    const position = sequential ? seqIndex : current;
+    const total = sequential ? seqTotal : questions.length;
+    const isLast = position >= total - 1;
     const lowTime = timeLeft !== null && timeLeft <= 60;
 
     return (
@@ -328,7 +425,7 @@ function AssessmentInner() {
           <div>
             <div style={{ fontWeight: 700 }}>{info.title}</div>
             <div style={{ fontSize: 12, color: "var(--gray-500)" }}>
-              {answeredCount}/{questions.length} answered ·{" "}
+              {sequential ? `Question ${position + 1} of ${total}` : `${answeredCount}/${questions.length} answered`} ·{" "}
               {saveState === "saving" ? "saving…" : saveState === "error" ? <span style={{ color: "var(--danger)" }}>not saved — check connection</span> : "all changes saved"}
               {tabSwitches > 0 && <span style={{ color: "var(--danger)" }}> · {tabSwitches} tab switch{tabSwitches > 1 ? "es" : ""} recorded</span>}
             </div>
@@ -348,11 +445,11 @@ function AssessmentInner() {
           </button>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 240px", gap: 16, alignItems: "start" }} className="quiz-exam-grid">
+        <div style={{ display: "grid", gridTemplateColumns: sequential ? "minmax(0, 1fr)" : "minmax(0, 1fr) 240px", gap: 16, alignItems: "start" }} className="quiz-exam-grid">
           {/* Question */}
           <div className="card" style={{ padding: 24 }}>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12, fontSize: 13, color: "var(--gray-500)" }}>
-              <span>Question {current + 1} of {questions.length}</span>
+              <span>Question {position + 1} of {total}</span>
               <span>{q.points} mark{q.points !== 1 ? "s" : ""}</span>
             </div>
             <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.5, marginBottom: 20, whiteSpace: "pre-wrap" }}>{q.text}</div>
@@ -381,9 +478,13 @@ function AssessmentInner() {
               })}
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: 24, gap: 8, flexWrap: "wrap" }}>
+              {sequential ? (
+                <span style={{ fontSize: 13, color: "var(--gray-500)", alignSelf: "center" }}>You can&apos;t go back to a question once you move on.</span>
+              ) : (
               <button className="btn btn-secondary" onClick={() => setCurrent((c) => c - 1)} disabled={current === 0}>
                 <ChevronLeft size={16} /> Previous
               </button>
+              )}
               <div style={{ display: "flex", gap: 8 }}>
                 {answers[q.id] !== undefined && (
                   <button
@@ -393,15 +494,19 @@ function AssessmentInner() {
                     Clear
                   </button>
                 )}
-                <button
+                {!sequential && <button
                   className="btn btn-ghost"
                   style={{ color: flagged.has(q.id) ? "var(--warning)" : undefined }}
                   onClick={() => setFlagged((f) => { const n = new Set(f); if (n.has(q.id)) n.delete(q.id); else n.add(q.id); return n; })}
                 >
                   <Flag size={15} /> {flagged.has(q.id) ? "Marked" : "Mark for review"}
-                </button>
+                </button>}
               </div>
-              {current < questions.length - 1 ? (
+              {sequential && !isLast ? (
+                <button className="btn btn-primary" onClick={nextSequential} disabled={advancing}>
+                  {advancing ? "Saving…" : <>Next <ChevronRight size={16} /></>}
+                </button>
+              ) : !sequential && current < questions.length - 1 ? (
                 <button className="btn btn-primary" onClick={() => setCurrent((c) => c + 1)}>
                   Next <ChevronRight size={16} />
                 </button>
@@ -414,7 +519,7 @@ function AssessmentInner() {
           </div>
 
           {/* Palette */}
-          <div className="card" style={{ padding: 16 }}>
+          {!sequential && <div className="card" style={{ padding: 16 }}>
             <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 10 }}>Questions</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
               {questions.map((x, i) => {
@@ -441,7 +546,7 @@ function AssessmentInner() {
               <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "var(--warning)", marginRight: 6 }} />Marked for review</span>
               <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, border: "1px solid var(--border-color)", marginRight: 6 }} />Not answered</span>
             </div>
-          </div>
+          </div>}
         </div>
 
         <style>{`@media (max-width: 800px) { .quiz-exam-grid { grid-template-columns: 1fr !important; } }`}</style>
@@ -451,8 +556,9 @@ function AssessmentInner() {
             <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-header"><h2 className="modal-title">Submit quiz?</h2></div>
               <div className="modal-body">
-                <p style={{ margin: 0 }}>You answered <strong>{answeredCount}</strong> of {questions.length} questions.</p>
-                {unanswered > 0 && (
+                {!sequential && <p style={{ margin: 0 }}>You answered <strong>{answeredCount}</strong> of {questions.length} questions.</p>}
+                {sequential && unanswered > 0 && <div className="alert alert-warning"><AlertTriangle size={16} /> This question is unanswered and will score 0.</div>}
+                {!sequential && unanswered > 0 && (
                   <div className="alert alert-warning" style={{ marginTop: 12 }}>
                     <AlertTriangle size={16} /> {unanswered} question{unanswered > 1 ? "s are" : " is"} unanswered and will score 0.
                   </div>
@@ -474,7 +580,9 @@ function AssessmentInner() {
   }
 
   // ==================== INFO / INSTRUCTIONS ====================
-  const canStart = info.inProgressAttemptId !== null || info.attemptsLeft > 0;
+  const canStart = info.canStart ?? (info.inProgressAttemptId !== null || info.attemptsLeft > 0);
+  const needsDeclaration = !!info.requireDeclaration && !info.inProgressAttemptId;
+  const resultsHidden = !info.showResultsAfter;
 
   return (
     <div style={{ maxWidth: 760, margin: "0 auto" }}>
@@ -515,19 +623,38 @@ function AssessmentInner() {
               <li>Switching tabs or windows is recorded and visible to your instructor.</li>
               <li>Each question has one correct answer. Unanswered questions score 0.</li>
               <li>Starting the quiz uses one of your {info.maxAttempts} attempt{info.maxAttempts > 1 ? "s" : ""}.</li>
+              {info.isDrawn && <li>Questions are drawn at random from a question bank; each attempt gets a different paper where possible.</li>}
+              {info.oneQuestionAtATime && <li>Questions are shown one at a time. You can&apos;t go back to a question once you move on.</li>}
+              {info.minHoursBetweenAttempts ? <li>You must wait at least {info.minHoursBetweenAttempts} hour{info.minHoursBetweenAttempts > 1 ? "s" : ""} between attempts.</li> : null}
+              {info.cooldownDaysAfterFinalFail ? <li>If your final attempt does not pass, you can try again after {info.cooldownDaysAfterFinalFail} day{info.cooldownDaysAfterFinalFail > 1 ? "s" : ""}.</li> : null}
             </ul>
           </div>
 
           {info.hasPassed && <div className="alert alert-success" style={{ marginBottom: 16 }}>✅ You have already passed this quiz.</div>}
+
+          {needsDeclaration && canStart && (
+            <div style={{ border: "1px solid var(--border-color)", borderRadius: "var(--radius-md)", padding: "14px 18px", marginBottom: 16 }}>
+              <div style={{ fontWeight: 700, marginBottom: 6, fontSize: 14 }}>Declaration</div>
+              <p style={{ margin: "0 0 10px", fontSize: 14, color: "var(--gray-600)", whiteSpace: "pre-wrap" }}>{info.declarationText}</p>
+              <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14, cursor: "pointer", fontWeight: 600 }}>
+                <input type="checkbox" checked={declared} onChange={(e) => setDeclared(e.target.checked)} style={{ width: 16, height: 16, accentColor: "var(--primary)" }} />
+                I have read and accept this declaration
+              </label>
+            </div>
+          )}
 
           {info.inProgressAttemptId ? (
             <button className="btn btn-primary btn-lg w-full" style={{ justifyContent: "center" }} onClick={startExam} disabled={starting}>
               {starting ? "Loading…" : "Resume Quiz →"}
             </button>
           ) : canStart ? (
-            <button className="btn btn-primary btn-lg w-full" style={{ justifyContent: "center" }} onClick={startExam} disabled={starting}>
+            <button className="btn btn-primary btn-lg w-full" style={{ justifyContent: "center" }} onClick={startExam} disabled={starting || (needsDeclaration && !declared)}>
               {starting ? "Starting…" : info.attemptsUsed > 0 ? "Retake Quiz →" : "Start Quiz →"}
             </button>
+          ) : info.blockedCode === "GAP" && info.nextAvailableAt ? (
+            <div className="alert alert-warning">⏳ Your next attempt opens on {fmtWhen(info.nextAvailableAt)}.</div>
+          ) : info.blockedCode === "COOLDOWN" && info.nextAvailableAt ? (
+            <div className="alert alert-warning">⏳ You can try again from {fmtWhen(info.nextAvailableAt)}.</div>
           ) : (
             <div className="alert alert-warning">⚠️ You have used all allowed attempts for this quiz.</div>
           )}
@@ -544,8 +671,8 @@ function AssessmentInner() {
                 {info.attempts.map((a, i) => (
                   <tr key={a.id}>
                     <td>{info.attempts.length - i}</td>
-                    <td>{a.score.toFixed(1)}% ({a.earnedPoints}/{a.totalPoints})</td>
-                    <td><span className={`badge ${a.isPassed ? "badge-success" : "badge-danger"}`}>{a.isPassed ? "Passed" : "Failed"}</span></td>
+                    <td>{a.score.toFixed(1)}%{!resultsHidden && ` (${a.earnedPoints}/${a.totalPoints})`}</td>
+                    <td><span className={`badge ${a.isPassed ? "badge-success" : "badge-danger"}`}>{resultsHidden ? (a.isPassed ? "Pass" : "Not yet met") : a.isPassed ? "Passed" : "Failed"}</span></td>
                     <td>{fmtDuration(a.timeTaken)}</td>
                     <td style={{ fontSize: 13 }}>{new Date(a.completedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</td>
                   </tr>

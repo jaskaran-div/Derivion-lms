@@ -10,6 +10,9 @@ export interface Content {
   assessmentId?: string | null;
   mimeType?: string | null;
   isCompleted?: boolean;
+  // Waiting on quiz passes (prerequisites), with the reason to show
+  isLocked?: boolean;
+  lockReason?: string | null;
 }
 
 export interface Section {

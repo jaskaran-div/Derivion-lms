@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import AppLayout from "@/components/layout/AppLayout";
 import { coursesAPI, quizAPI, apiErrorMessage } from "@/lib/api";
@@ -13,17 +13,18 @@ import ErrorState from "@/components/ui/ErrorState";
 import PageSkeleton from "@/components/ui/PageSkeleton";
 import { readVideoMeta } from "@/lib/videoMeta";
 import {
-  ArrowLeft, Plus, Trash2, Upload, ChevronDown, ChevronUp, FileText, Link2, HelpCircle, ToggleLeft, ToggleRight, GripVertical, Lock, Unlock, Film, Book, Pencil, Check, X, Eye, EyeOff, ExternalLink,
+  ArrowLeft, Plus, Trash2, Upload, ChevronDown, ChevronUp, FileText, Link2, HelpCircle, ToggleLeft, ToggleRight, GripVertical, Lock, Unlock, Film, Book, Pencil, Check, X, Eye, EyeOff, ExternalLink, ArrowUp, ArrowDown, FileUp, ClipboardList,
 } from "lucide-react";
 import { useBusy } from "@/lib/useBusy";
 import LoadingButton from "@/components/ui/LoadingButton";
 
-type ContentType = "VIDEO" | "PDF" | "DOCUMENT" | "QUIZ" | "LINK";
+type ContentType = "VIDEO" | "PDF" | "DOCUMENT" | "QUIZ" | "ASSIGNMENT" | "LINK";
 
 interface Content {
   id: string; title: string; type: ContentType; duration?: number;
   isFree: boolean; isPublished: boolean; s3Key?: string; cloudFrontUrl?: string; order: number;
   assessmentId?: string | null;
+  unlockAfterQuizContentIds?: string[];
   assessment?: { id: string; title: string; isPublished: boolean } | null;
 }
 interface QuizOption { id: string; title: string; isPublished: boolean; _count: { questions: number } }
@@ -41,13 +42,14 @@ const contentTypeIcon = (type: ContentType) => {
     PDF: <FileText size={14} />,
     DOCUMENT: <Book size={14} />,
     QUIZ: <HelpCircle size={14} />,
+    ASSIGNMENT: <FileUp size={14} />,
     LINK: <Link2 size={14} />,
   };
   return icons[type] || <FileText size={14} />;
 };
 
 const contentTypeClass: Record<ContentType, string> = {
-  VIDEO: "video", PDF: "pdf", DOCUMENT: "pdf", QUIZ: "quiz", LINK: "link",
+  VIDEO: "video", PDF: "pdf", DOCUMENT: "pdf", QUIZ: "quiz", ASSIGNMENT: "quiz", LINK: "link",
 };
 
 export default function CourseEditPage() {
@@ -64,6 +66,8 @@ export default function CourseEditPage() {
   // Inline rename of a section or lesson title
   const [renaming, setRenaming] = useState<{ kind: "section" | "content"; id: string; title: string } | null>(null);
   const { run, isBusy } = useBusy();
+  // Lesson whose "Unlock when these quizzes are passed" panel is open, with the ticked quiz lessons
+  const [prereqFor, setPrereqFor] = useState<{ id: string; ids: string[] } | null>(null);
 
 
   // Load the quiz bank the first time the admin picks "Quiz" as a content type
@@ -117,6 +121,36 @@ export default function CourseEditPage() {
         toast.error(apiErrorMessage(err, "Failed to update lesson."));
       }
     });
+
+  // Move a lesson up or down inside its section; the whole new order is saved in one request
+  const moveContent = (section: Section, contentId: string, dir: -1 | 1) =>
+    run(`move:${contentId}`, async () => {
+      const ordered = [...section.contents].sort((a, b) => a.order - b.order).map((c) => c.id);
+      const i = ordered.indexOf(contentId);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= ordered.length) return;
+      [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
+      try {
+        await coursesAPI.reorderContents(section.id, ordered);
+        await loadCourse();
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to move lesson."));
+      }
+    });
+
+  const savePrereqs = () => {
+    if (!prereqFor) return;
+    return run("prereqs", async () => {
+      try {
+        await coursesAPI.updateContent(prereqFor.id, { unlockAfterQuizContentIds: prereqFor.ids });
+        await loadCourse();
+        setPrereqFor(null);
+        toast.success("Unlock rule saved.");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to save the unlock rule."));
+      }
+    });
+  };
 
   const renameInput = (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: 1 }} onClick={(e) => e.stopPropagation()}>
@@ -435,13 +469,22 @@ export default function CourseEditPage() {
                   {/* Section contents */}
                   {expandedSections.has(section.id) && (
                     <div className="accordion-body" style={{ maxHeight: "none", overflow: "visible" }}>
-                      {section.contents.sort((a, b) => a.order - b.order).map((content) => (
+                      {section.contents.sort((a, b) => a.order - b.order).map((content, ci, list) => (
+                        <Fragment key={content.id}>
                         <div
-                          key={content.id}
                           className="accordion-lesson"
                           style={{ flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}
                         >
-                          <GripVertical size={14} color="var(--gray-300)" style={{ cursor: "grab", flexShrink: 0, marginTop: 2 }} />
+                          <div style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+                            <LoadingButton loading={isBusy(`move:${content.id}`)} className="btn btn-ghost btn-icon btn-sm" style={{ height: 18, padding: 0 }}
+                              onClick={() => moveContent(section, content.id, -1)} disabled={ci === 0} title="Move up" aria-label={`Move ${content.title} up`}>
+                              <ArrowUp size={12} />
+                            </LoadingButton>
+                            <button className="btn btn-ghost btn-icon btn-sm" style={{ height: 18, padding: 0 }}
+                              onClick={() => moveContent(section, content.id, 1)} disabled={ci === list.length - 1 || isBusy(`move:${content.id}`)} title="Move down" aria-label={`Move ${content.title} down`}>
+                              <ArrowDown size={12} />
+                            </button>
+                          </div>
                           <div className={`lesson-type-icon ${contentTypeClass[content.type]}`}>
                             {contentTypeIcon(content.type)}
                           </div>
@@ -453,6 +496,11 @@ export default function CourseEditPage() {
                               )}
                               {!content.isPublished && (
                                 <span className="badge badge-warning" style={{ marginLeft: 4, fontSize: 10 }}>Hidden</span>
+                              )}
+                              {!!content.unlockAfterQuizContentIds?.length && (
+                                <span className="badge badge-gray" style={{ marginLeft: 4, fontSize: 10 }} title="Locked for each learner until they pass the selected quizzes">
+                                  <Lock size={9} /> After {content.unlockAfterQuizContentIds.length} quiz{content.unlockAfterQuizContentIds.length > 1 ? "zes" : ""}
+                                </span>
                               )}
                               {content.duration && (
                                 <span style={{ fontSize: 11, color: "var(--gray-400)", marginLeft: 8 }}>
@@ -478,6 +526,21 @@ export default function CourseEditPage() {
                               ) : (
                                 <span className="badge badge-danger" style={{ fontSize: 10 }}>No quiz linked</span>
                               )}
+                            </div>
+                          )}
+
+                          {content.type === "ASSIGNMENT" && (
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <Link href={`/admin/assignments/${content.id}`}>
+                                <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 12 }}>
+                                  <FileUp size={12} /> Assignment settings
+                                </button>
+                              </Link>
+                              <Link href={`/admin/assignments/${content.id}?tab=submissions`}>
+                                <button type="button" className="btn btn-secondary btn-sm" style={{ fontSize: 12 }}>
+                                  <ClipboardList size={12} /> Submissions
+                                </button>
+                              </Link>
                             </div>
                           )}
 
@@ -541,7 +604,15 @@ export default function CourseEditPage() {
                           >
                             <Pencil size={13} />
                           </button>
-                          {content.type !== "QUIZ" && (
+                          <button
+                            className="btn btn-ghost btn-icon btn-sm"
+                            onClick={() => setPrereqFor(prereqFor?.id === content.id ? null : { id: content.id, ids: content.unlockAfterQuizContentIds || [] })}
+                            title="Unlock when these quizzes are passed"
+                            aria-label={`Unlock rule for ${content.title}`}
+                          >
+                            <Lock size={13} color={content.unlockAfterQuizContentIds?.length ? "var(--primary)" : undefined} />
+                          </button>
+                          {content.type !== "QUIZ" && content.type !== "ASSIGNMENT" && (
                             <LoadingButton loading={isBusy(`isFree:${content.id}`)}
                               className="btn btn-ghost btn-sm"
                               style={{ fontSize: 11, padding: "2px 8px" }}
@@ -568,6 +639,34 @@ export default function CourseEditPage() {
                             <Trash2 size={13} color={uploadProgress[content.id] !== undefined ? "var(--gray-300)" : "var(--danger)"} />
                           </LoadingButton>
                         </div>
+                        {prereqFor?.id === content.id && (() => {
+                          const quizLessons = course.sections.flatMap((s) => s.contents.map((c) => ({ ...c, sectionTitle: s.title })))
+                            .filter((c) => c.type === "QUIZ" && c.assessmentId && c.id !== content.id);
+                          return (
+                            <div style={{ padding: "12px 18px 12px 52px", background: "var(--gray-50)", borderTop: "1px solid var(--gray-100)" }}>
+                              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Unlock when these quizzes are passed</div>
+                              {quizLessons.length === 0 ? (
+                                <div className="form-hint">This course has no quiz lessons yet.</div>
+                              ) : quizLessons.map((q) => (
+                                <label key={q.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 4, cursor: "pointer" }}>
+                                  <input type="checkbox" style={{ accentColor: "var(--primary)" }}
+                                    checked={prereqFor.ids.includes(q.id)}
+                                    onChange={(e) => setPrereqFor({ id: content.id, ids: e.target.checked ? [...prereqFor.ids, q.id] : prereqFor.ids.filter((x) => x !== q.id) })} />
+                                  {q.title} <span style={{ color: "var(--gray-400)" }}>({q.sectionTitle})</span>
+                                </label>
+                              ))}
+                              <div className="form-hint" style={{ margin: "6px 0 10px" }}>
+                                Learners see a lock and cannot open this lesson until they pass every ticked quiz. None ticked = always open.
+                                {content.type === "ASSIGNMENT" && " The submission window starts when it unlocks."}
+                              </div>
+                              <div style={{ display: "flex", gap: 8 }}>
+                                <LoadingButton className="btn btn-primary btn-sm" onClick={savePrereqs} loading={isBusy("prereqs")}>Save</LoadingButton>
+                                <button className="btn btn-secondary btn-sm" onClick={() => setPrereqFor(null)}>Cancel</button>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                        </Fragment>
                       ))}
 
                       {/* Add content */}
@@ -584,6 +683,7 @@ export default function CourseEditPage() {
                               <option value="PDF">📄 PDF</option>
                               <option value="DOCUMENT">📝 Document</option>
                               <option value="QUIZ">🎯 Quiz</option>
+                              <option value="ASSIGNMENT">📤 Assignment</option>
                               <option value="LINK">🔗 Link</option>
                             </select>
                             {addingContent.type === "QUIZ" && (

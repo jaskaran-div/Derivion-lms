@@ -2,18 +2,16 @@ const prisma = require('../config/database');
 const { extractText, parseQuestions } = require('../utils/quizImport');
 const { markLessonComplete, accessFilter } = require('../services/progress');
 const { logActivity } = require('./auditController');
+const { usesDraw, drawQuestions, seenQuestionIds, attemptAllowance, gradeAnswers } = require('../services/quizRules');
+const { lessonLock } = require('../services/prerequisites');
 
 // Answers arriving this long after the deadline are still accepted (network latency)
 const GRACE_MS = 30 * 1000;
 
-const shuffle = (arr) => {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-};
+const { shuffle } = require('../services/quizRules');
+
+const clientIp = (req) => String(req.ip || req.headers['x-forwarded-for'] || '').slice(0, 64) || null;
+const clientAgent = (req) => String(req.headers['user-agent'] || '').slice(0, 500) || null;
 
 const toInt = (v, fallback) => {
   const n = parseInt(v, 10);
@@ -36,6 +34,15 @@ const pickQuizFields = (body) => {
   if (body.shuffleOptions !== undefined) data.shuffleOptions = !!body.shuffleOptions;
   if (body.showResultsAfter !== undefined) data.showResultsAfter = !!body.showResultsAfter;
   if (body.isPublished !== undefined) data.isPublished = !!body.isPublished;
+  // Empty / 0 = no limit (the original behaviour)
+  const optionalPositive = (v) => { const n = toInt(v, 0); return n > 0 ? n : null; };
+  if (body.questionsPerAttempt !== undefined) data.questionsPerAttempt = optionalPositive(body.questionsPerAttempt);
+  if (body.spreadAcrossTags !== undefined) data.spreadAcrossTags = !!body.spreadAcrossTags;
+  if (body.minHoursBetweenAttempts !== undefined) data.minHoursBetweenAttempts = optionalPositive(body.minHoursBetweenAttempts);
+  if (body.cooldownDaysAfterFinalFail !== undefined) data.cooldownDaysAfterFinalFail = optionalPositive(body.cooldownDaysAfterFinalFail);
+  if (body.oneQuestionAtATime !== undefined) data.oneQuestionAtATime = !!body.oneQuestionAtATime;
+  if (body.requireDeclaration !== undefined) data.requireDeclaration = !!body.requireDeclaration;
+  if (body.declarationText !== undefined) data.declarationText = body.declarationText ? String(body.declarationText).trim() || null : null;
   return data;
 };
 
@@ -152,6 +159,7 @@ const parseMcq = (body) => {
       correctAnswer: String(correct),
       explanation: body.explanation ? String(body.explanation) : null,
       points: Math.max(1, toInt(body.points, 1)),
+      tag: body.tag ? String(body.tag).trim().slice(0, 50) || null : null,
     },
   };
 };
@@ -260,6 +268,8 @@ const listQuizAttempts = async (req, res) => {
       select: {
         id: true, score: true, isPassed: true, earnedPoints: true, totalPoints: true,
         tabSwitches: true, autoSubmitted: true, timeTaken: true, startedAt: true, completedAt: true,
+        isDrawn: true, declarationAcceptedAt: true, ipAddress: true, submitIp: true, userAgent: true,
+        questionTimes: true, questionOrder: true,
         user: { select: { id: true, firstName: true, lastName: true, email: true } },
       },
     });
@@ -308,7 +318,9 @@ const getQuizAnalytics = async (req, res) => {
         averageScore: n ? attempts.reduce((sum, a) => sum + Number(a.score), 0) / n : 0,
         questions: quiz.questions.map((q) => {
           const st = stats[q.id];
-          return { ...st, correctRate: n ? (st.correctCount / n) * 100 : 0 };
+          // Drawn quizzes show each question to only some attempts: rate over the attempts that saw it
+          const seen = st.answered + st.skipped;
+          return { ...st, attemptsShown: seen, correctRate: seen ? (st.correctCount / seen) * 100 : 0 };
         }),
       },
     });
@@ -357,23 +369,17 @@ const resolveAccess = async (user, assessmentId, contentId) => {
     });
     if (!enrolled) return { status: 403, message: 'You are not enrolled in this course.' };
   }
+  const full = await prisma.content.findUnique({ where: { id: content.id }, select: { id: true, title: true, type: true, assessmentId: true, unlockAfterQuizContentIds: true } });
+  const lock = full ? await lessonLock(user.id, full) : null;
+  if (lock && lock.locked) return { status: 403, message: lock.reason, locked: true };
   return { quiz, content };
 };
 
 // Grade an in-progress attempt from its saved answers and mark it submitted
-const finalizeAttempt = async (attempt, quiz, { autoSubmitted = false } = {}) => {
+const finalizeAttempt = async (attempt, quiz, { autoSubmitted = false, submitIp = null } = {}) => {
   const saved = attempt.answers && typeof attempt.answers === 'object' && !Array.isArray(attempt.answers) ? attempt.answers : {};
-  let totalPoints = 0;
-  let earnedPoints = 0;
-  const graded = quiz.questions.map((q) => {
-    totalPoints += q.points;
-    const chosen = saved[q.id] !== undefined && saved[q.id] !== null ? String(saved[q.id]) : null;
-    const isCorrect = chosen !== null && chosen === q.correctAnswer;
-    if (isCorrect) earnedPoints += q.points;
-    return { questionId: q.id, selected: chosen === null ? null : Number(chosen), correct: Number(q.correctAnswer), isCorrect, points: q.points };
-  });
-
-  const score = totalPoints > 0 ? (earnedPoints / totalPoints) * 100 : 0;
+  // Drawn attempts are marked on exactly the questions they were given: correct ÷ questions drawn
+  const { graded, totalPoints, earnedPoints, score } = gradeAnswers(quiz.questions, attempt.questionOrder, saved, { drawn: attempt.isDrawn });
   const isPassed = score >= quiz.passingScore;
   const now = new Date();
   const end = attempt.expiresAt && now > attempt.expiresAt ? attempt.expiresAt : now;
@@ -390,6 +396,7 @@ const finalizeAttempt = async (attempt, quiz, { autoSubmitted = false } = {}) =>
       totalPoints,
       autoSubmitted,
       completedAt: now,
+      ...(submitIp ? { submitIp } : {}),
       timeTaken: Math.max(0, Math.round((end - attempt.startedAt) / 1000)),
     },
   });
@@ -442,10 +449,10 @@ const attemptSummary = (a) => ({
 });
 
 // Questions as shown to the student (no correct answers), in the attempt's order
-const presentQuestions = (quiz, questionOrder) => {
+const presentQuestions = (quiz, questionOrder, { onlyIndex = null } = {}) => {
   const byId = Object.fromEntries(quiz.questions.map((q) => [q.id, q]));
-  return (questionOrder || [])
-    .filter((o) => byId[o.questionId])
+  const order = (questionOrder || []).filter((o) => byId[o.questionId]);
+  return (onlyIndex === null ? order : order.slice(onlyIndex, onlyIndex + 1))
     .map((o) => {
       const q = byId[o.questionId];
       const opts = Array.isArray(q.options) ? q.options : [];
@@ -476,7 +483,7 @@ const buildReview = (quiz, attempt) => {
 const getAssessment = async (req, res) => {
   try {
     const access = await resolveAccess(req.user, req.params.id, req.query.contentId);
-    if (access.status) return res.status(access.status).json({ success: false, message: access.message });
+    if (access.status) return res.status(access.status).json({ success: false, message: access.message, locked: !!access.locked });
     const { quiz, content } = access;
 
     await closeExpiredAttempts(req.user.id, quiz);
@@ -486,6 +493,8 @@ const getAssessment = async (req, res) => {
     });
     const submitted = attempts.filter((a) => a.status === 'SUBMITTED');
     const inProgress = attempts.find((a) => a.status === 'IN_PROGRESS');
+    const allowance = attemptAllowance(quiz, attempts);
+    const drawn = usesDraw(quiz, quiz.questions.length);
 
     res.json({
       success: true,
@@ -497,11 +506,20 @@ const getAssessment = async (req, res) => {
         passingScore: quiz.passingScore,
         maxAttempts: quiz.maxAttempts,
         showResultsAfter: quiz.showResultsAfter,
-        questionCount: quiz.questions.length,
-        totalPoints: quiz.questions.reduce((s, q) => s + q.points, 0),
+        questionCount: drawn ? quiz.questionsPerAttempt : quiz.questions.length,
+        totalPoints: drawn ? quiz.questionsPerAttempt : quiz.questions.reduce((s, q) => s + q.points, 0),
+        isDrawn: drawn,
+        oneQuestionAtATime: quiz.oneQuestionAtATime,
+        requireDeclaration: quiz.requireDeclaration,
+        declarationText: quiz.requireDeclaration ? quiz.declarationText || DEFAULT_DECLARATION : null,
+        minHoursBetweenAttempts: quiz.minHoursBetweenAttempts,
+        cooldownDaysAfterFinalFail: quiz.cooldownDaysAfterFinalFail,
         content: content ? { id: content.id, title: content.title, course: content.section.course } : null,
-        attemptsUsed: attempts.length,
-        attemptsLeft: Math.max(0, quiz.maxAttempts - attempts.length),
+        attemptsUsed: allowance.attemptsUsed,
+        attemptsLeft: allowance.attemptsLeft,
+        canStart: allowance.allowed,
+        blockedCode: allowance.allowed ? null : allowance.code,
+        nextAvailableAt: allowance.nextAvailableAt || null,
         bestScore: submitted.length ? Math.max(...submitted.map((a) => Number(a.score))) : null,
         hasPassed: submitted.some((a) => a.isPassed),
         inProgressAttemptId: inProgress?.id || null,
@@ -514,12 +532,33 @@ const getAssessment = async (req, res) => {
   }
 };
 
-// POST /api/student/assessments/:id/start  { contentId }
-// Resumes the in-progress attempt or starts a new one. The deadline is fixed server-side.
+const DEFAULT_DECLARATION = 'I confirm that I will complete this assessment on my own, without help from other people or materials that are not allowed.';
+
+// What the learner's quiz screen needs for an attempt (sequential quizzes reveal only the current question)
+const attemptPayload = (quiz, attempt) => {
+  const total = Array.isArray(attempt.questionOrder) ? attempt.questionOrder.length : 0;
+  const sequential = quiz.oneQuestionAtATime;
+  return {
+    attemptId: attempt.id,
+    startedAt: attempt.startedAt,
+    expiresAt: attempt.expiresAt,
+    serverNow: new Date(),
+    answers: sequential ? {} : attempt.answers || {},
+    tabSwitches: attempt.tabSwitches,
+    sequential,
+    currentIndex: sequential ? attempt.currentIndex : 0,
+    totalQuestions: total,
+    questions: presentQuestions(quiz, attempt.questionOrder, sequential ? { onlyIndex: attempt.currentIndex } : {}),
+  };
+};
+
+// POST /api/student/assessments/:id/start  { contentId, declarationAccepted }
+// Resumes the in-progress attempt or starts a new one. The deadline, the question draw and every
+// attempt rule are decided here, on the server.
 const startAttempt = async (req, res) => {
   try {
     const access = await resolveAccess(req.user, req.params.id, req.body.contentId);
-    if (access.status) return res.status(access.status).json({ success: false, message: access.message });
+    if (access.status) return res.status(access.status).json({ success: false, message: access.message, locked: !!access.locked });
     const { quiz } = access;
     if (quiz.questions.length === 0) return res.status(400).json({ success: false, message: 'This quiz has no questions yet.' });
 
@@ -530,11 +569,23 @@ const startAttempt = async (req, res) => {
     });
 
     if (!attempt) {
-      const used = await prisma.assessmentAttempt.count({ where: { userId: req.user.id, assessmentId: quiz.id } });
-      if (used >= quiz.maxAttempts) {
-        return res.status(400).json({ success: false, message: 'You have used all allowed attempts.' });
+      const previous = await prisma.assessmentAttempt.findMany({
+        where: { userId: req.user.id, assessmentId: quiz.id },
+        select: { status: true, isPassed: true, startedAt: true, completedAt: true, questionOrder: true },
+      });
+      const allowance = attemptAllowance(quiz, previous);
+      if (!allowance.allowed) {
+        return res.status(400).json({ success: false, message: allowance.message, code: allowance.code, nextAvailableAt: allowance.nextAvailableAt });
       }
-      const qs = quiz.shuffleQuestions ? shuffle(quiz.questions) : quiz.questions;
+      if (quiz.requireDeclaration && req.body.declarationAccepted !== true) {
+        return res.status(400).json({ success: false, message: 'Please read and accept the declaration to start.', code: 'DECLARATION_REQUIRED' });
+      }
+
+      const drawn = usesDraw(quiz, quiz.questions.length);
+      const pool = drawn
+        ? drawQuestions(quiz.questions, { count: quiz.questionsPerAttempt, spreadAcrossTags: quiz.spreadAcrossTags, seenIds: seenQuestionIds(previous) })
+        : quiz.questions;
+      const qs = quiz.shuffleQuestions ? shuffle(pool) : pool;
       const questionOrder = qs.map((q) => {
         const idx = (Array.isArray(q.options) ? q.options : []).map((_, i) => i);
         return { questionId: q.id, optionOrder: quiz.shuffleOptions ? shuffle(idx) : idx };
@@ -547,41 +598,54 @@ const startAttempt = async (req, res) => {
           status: 'IN_PROGRESS',
           answers: {},
           questionOrder,
+          isDrawn: drawn,
           startedAt,
           expiresAt: quiz.timeLimit ? new Date(startedAt.getTime() + quiz.timeLimit * 60 * 1000) : null,
+          declarationAcceptedAt: quiz.requireDeclaration ? startedAt : null,
+          ipAddress: clientIp(req),
+          userAgent: clientAgent(req),
+          questionTimes: {},
+          currentIndex: 0,
+          currentShownAt: quiz.oneQuestionAtATime ? startedAt : null,
         },
       });
       logActivity(req, 'QUIZ_STARTED', { targetId: quiz.id, targetType: 'assessment', quiz: quiz.title });
     }
 
-    res.json({
-      success: true,
-      data: {
-        attemptId: attempt.id,
-        startedAt: attempt.startedAt,
-        expiresAt: attempt.expiresAt,
-        serverNow: new Date(),
-        answers: attempt.answers || {},
-        tabSwitches: attempt.tabSwitches,
-        questions: presentQuestions(quiz, attempt.questionOrder),
-      },
-    });
+    res.json({ success: true, data: attemptPayload(quiz, attempt) });
   } catch (error) {
     console.error('startAttempt error:', error);
     res.status(500).json({ success: false, message: 'Failed to start quiz.' });
   }
 };
 
-const sanitizeAnswers = (quiz, answers) => {
+// Only answers to questions that are on this attempt's paper, with a valid option
+const sanitizeAnswers = (quiz, answers, questionOrder) => {
   const valid = {};
   if (!answers || typeof answers !== 'object') return valid;
+  const onPaper = Array.isArray(questionOrder) ? new Set(questionOrder.map((o) => o.questionId)) : null;
   for (const q of quiz.questions) {
+    if (onPaper && !onPaper.has(q.id)) continue;
     const v = answers[q.id];
     if (v === undefined || v === null || v === '') continue;
     const n = toInt(v, -1);
     if (n >= 0 && n < (Array.isArray(q.options) ? q.options.length : 0)) valid[q.id] = n;
   }
   return valid;
+};
+
+// Merge the client's per-question seconds into the stored ones: never lower, never more than the attempt has lasted
+const mergeQuestionTimes = (attempt, sent) => {
+  const stored = attempt.questionTimes && typeof attempt.questionTimes === 'object' ? { ...attempt.questionTimes } : {};
+  if (!sent || typeof sent !== 'object') return stored;
+  const elapsed = Math.max(0, Math.round((Date.now() - new Date(attempt.startedAt).getTime()) / 1000));
+  const onPaper = new Set((attempt.questionOrder || []).map((o) => o.questionId));
+  for (const [qid, secs] of Object.entries(sent)) {
+    if (!onPaper.has(qid)) continue;
+    const n = Math.min(elapsed, Math.max(0, Math.round(Number(secs) || 0)));
+    stored[qid] = Math.max(stored[qid] || 0, n);
+  }
+  return stored;
 };
 
 const loadOwnAttempt = async (req) => {
@@ -593,19 +657,26 @@ const loadOwnAttempt = async (req) => {
   return attempt;
 };
 
-// PUT /api/student/attempts/:attemptId  { answers, tabSwitches } — autosave
+const isLate = (attempt) => attempt.expiresAt && Date.now() > attempt.expiresAt.getTime() + GRACE_MS;
+
+// PUT /api/student/attempts/:attemptId  { answers, tabSwitches, questionTimes } — autosave
 const saveProgress = async (req, res) => {
   try {
     const attempt = await loadOwnAttempt(req);
     if (!attempt) return res.status(404).json({ success: false, message: 'Attempt not found.' });
     if (attempt.status !== 'IN_PROGRESS') return res.status(400).json({ success: false, message: 'Attempt already submitted.' });
-    if (attempt.expiresAt && Date.now() > attempt.expiresAt.getTime() + GRACE_MS) {
+    if (isLate(attempt)) {
       return res.status(400).json({ success: false, message: 'Time is up.', expired: true });
     }
+    const sequential = attempt.assessment.oneQuestionAtATime;
     await prisma.assessmentAttempt.update({
       where: { id: attempt.id },
       data: {
-        answers: sanitizeAnswers(attempt.assessment, req.body.answers),
+        // One-question-at-a-time answers are only accepted through /answer, so earlier ones cannot change
+        ...(sequential ? {} : {
+          answers: sanitizeAnswers(attempt.assessment, req.body.answers, attempt.questionOrder),
+          questionTimes: mergeQuestionTimes(attempt, req.body.questionTimes),
+        }),
         tabSwitches: Math.max(attempt.tabSwitches, toInt(req.body.tabSwitches, 0)),
       },
     });
@@ -616,39 +687,98 @@ const saveProgress = async (req, res) => {
   }
 };
 
-// POST /api/student/attempts/:attemptId/submit  { answers, tabSwitches }
-const submitAttempt = async (req, res) => {
+// Record the answer to the current question of a one-question-at-a-time attempt and move on.
+// Returns the updated attempt, or null when the question is not the current one.
+const recordSequentialAnswer = async (attempt, questionId, answer) => {
+  const order = Array.isArray(attempt.questionOrder) ? attempt.questionOrder : [];
+  const current = order[attempt.currentIndex];
+  if (!current || current.questionId !== questionId) return null;
+  const answers = { ...(attempt.answers || {}), ...sanitizeAnswers(attempt.assessment, { [questionId]: answer }, order) };
+  const now = new Date();
+  const shownAt = attempt.currentShownAt || attempt.startedAt;
+  const times = { ...(attempt.questionTimes || {}), [questionId]: Math.max(0, Math.round((now - shownAt) / 1000)) };
+  const { count } = await prisma.assessmentAttempt.updateMany({
+    where: { id: attempt.id, status: 'IN_PROGRESS', currentIndex: attempt.currentIndex },
+    data: { answers, questionTimes: times, currentIndex: attempt.currentIndex + 1, currentShownAt: now },
+  });
+  if (!count) return null;
+  return { ...attempt, answers, questionTimes: times, currentIndex: attempt.currentIndex + 1, currentShownAt: now };
+};
+
+// POST /api/student/attempts/:attemptId/answer  { questionId, answer, tabSwitches } — one question at a time
+const answerQuestion = async (req, res) => {
   try {
     const attempt = await loadOwnAttempt(req);
+    if (!attempt) return res.status(404).json({ success: false, message: 'Attempt not found.' });
+    if (attempt.status !== 'IN_PROGRESS') return res.status(400).json({ success: false, message: 'Attempt already submitted.' });
+    if (!attempt.assessment.oneQuestionAtATime) return res.status(400).json({ success: false, message: 'This quiz does not use one question at a time.' });
+    if (isLate(attempt)) return res.status(400).json({ success: false, message: 'Time is up.', expired: true });
+
+    const updated = await recordSequentialAnswer(attempt, req.body.questionId, req.body.answer);
+    if (!updated) {
+      // Going back (or answering twice) is not allowed: send the learner their current question instead
+      const fresh = await loadOwnAttempt(req);
+      return res.status(409).json({ success: false, message: 'That question has already been answered.', data: attemptPayload(fresh.assessment, fresh) });
+    }
+    const tabs = toInt(req.body.tabSwitches, 0);
+    if (tabs > attempt.tabSwitches) await prisma.assessmentAttempt.update({ where: { id: attempt.id }, data: { tabSwitches: tabs } });
+    res.json({ success: true, data: { ...attemptPayload(attempt.assessment, updated), done: updated.currentIndex >= updated.questionOrder.length } });
+  } catch (error) {
+    console.error('answerQuestion error:', error);
+    res.status(500).json({ success: false, message: 'Failed to save answer.' });
+  }
+};
+
+// POST /api/student/attempts/:attemptId/submit  { answers, tabSwitches, questionTimes }
+const submitAttempt = async (req, res) => {
+  try {
+    let attempt = await loadOwnAttempt(req);
     if (!attempt) return res.status(404).json({ success: false, message: 'Attempt not found.' });
     const quiz = attempt.assessment;
 
     let finalAttempt = attempt;
     if (attempt.status === 'IN_PROGRESS') {
-      const late = attempt.expiresAt && Date.now() > attempt.expiresAt.getTime() + GRACE_MS;
+      const late = isLate(attempt);
       // Answers sent after the deadline are ignored — the last autosaved answers are graded
       if (!late) {
-        attempt.answers = sanitizeAnswers(quiz, req.body.answers);
-        attempt.tabSwitches = Math.max(attempt.tabSwitches, toInt(req.body.tabSwitches, 0));
-        await prisma.assessmentAttempt.update({
-          where: { id: attempt.id },
-          data: { answers: attempt.answers, tabSwitches: attempt.tabSwitches },
-        });
+        if (quiz.oneQuestionAtATime) {
+          // Only the question on screen can still be answered
+          const current = (attempt.questionOrder || [])[attempt.currentIndex];
+          if (current && req.body.answers && req.body.answers[current.questionId] !== undefined) {
+            attempt = (await recordSequentialAnswer(attempt, current.questionId, req.body.answers[current.questionId])) || attempt;
+          }
+          attempt.tabSwitches = Math.max(attempt.tabSwitches, toInt(req.body.tabSwitches, 0));
+          await prisma.assessmentAttempt.update({ where: { id: attempt.id }, data: { tabSwitches: attempt.tabSwitches } });
+        } else {
+          attempt.answers = sanitizeAnswers(quiz, req.body.answers, attempt.questionOrder);
+          attempt.tabSwitches = Math.max(attempt.tabSwitches, toInt(req.body.tabSwitches, 0));
+          attempt.questionTimes = mergeQuestionTimes(attempt, req.body.questionTimes);
+          await prisma.assessmentAttempt.update({
+            where: { id: attempt.id },
+            data: { answers: attempt.answers, tabSwitches: attempt.tabSwitches, questionTimes: attempt.questionTimes },
+          });
+        }
       }
-      finalAttempt = await finalizeAttempt(attempt, quiz, { autoSubmitted: !!late || !!req.body.autoSubmitted });
+      finalAttempt = await finalizeAttempt(attempt, quiz, { autoSubmitted: !!late || !!req.body.autoSubmitted, submitIp: clientIp(req) });
       logActivity(req, 'QUIZ_SUBMITTED', {
         targetId: quiz.id, targetType: 'assessment', quiz: quiz.title,
         score: Number(finalAttempt.score), passed: finalAttempt.isPassed, autoSubmitted: finalAttempt.autoSubmitted,
       });
     }
 
-    const used = await prisma.assessmentAttempt.count({ where: { userId: req.user.id, assessmentId: quiz.id } });
+    const all = await prisma.assessmentAttempt.findMany({
+      where: { userId: req.user.id, assessmentId: quiz.id },
+      select: { status: true, isPassed: true, startedAt: true, completedAt: true },
+    });
+    const allowance = attemptAllowance(quiz, all);
     res.json({
       success: true,
       data: {
         ...attemptSummary(finalAttempt),
         passingScore: quiz.passingScore,
-        attemptsLeft: Math.max(0, quiz.maxAttempts - used),
+        attemptsLeft: allowance.attemptsLeft,
+        nextAvailableAt: allowance.allowed ? null : allowance.nextAvailableAt || null,
+        // With "Show correct answers" off the learner gets only the score and the result
         review: quiz.showResultsAfter ? buildReview(quiz, finalAttempt) : null,
       },
     });
@@ -664,5 +794,5 @@ module.exports = {
   addQuestion, updateQuestion, deleteQuestion, listQuizAttempts,
   previewImport, bulkAddQuestions, getQuizAnalytics,
   // student
-  getAssessment, startAttempt, saveProgress, submitAttempt,
+  getAssessment, startAttempt, saveProgress, answerQuestion, submitAttempt,
 };

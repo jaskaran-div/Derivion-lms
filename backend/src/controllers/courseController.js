@@ -7,6 +7,7 @@ const { sendCSV, isoDate } = require('../utils/csv');
 const { isPlaceholderEmail } = require('../utils/credentials');
 
 const { hasAccess } = require('../services/progress');
+const { computeLocks, passTimes } = require('../services/prerequisites');
 
 // "YYYY-MM-DD" -> the end of that day, India time (null when invalid)
 const endOfDayIST = (raw) => {
@@ -122,7 +123,7 @@ const loadPublicCourse = (slug) =>
             contents: {
               where: { isPublished: true },
               orderBy: { order: 'asc' },
-              select: { id: true, title: true, type: true, duration: true, isFree: true, order: true, isPublished: true, assessmentId: true },
+              select: { id: true, title: true, type: true, duration: true, isFree: true, order: true, isPublished: true, assessmentId: true, unlockAfterQuizContentIds: true },
             },
           },
         },
@@ -170,13 +171,24 @@ const getCourseBySlug = async (req, res) => {
       completedContentIds = new Set(progresses.map((p) => p.contentId));
     }
 
+    // Lessons waiting on quiz passes (admins are never locked out)
+    const allContents = course.sections.flatMap((s) => s.contents);
+    let locks = new Map();
+    if (req.user?.role !== 'ADMIN' && allContents.some((c) => c.unlockAfterQuizContentIds && c.unlockAfterQuizContentIds.length)) {
+      const passed = req.user ? await passTimes(req.user.id, allContents.map((c) => c.assessmentId)) : new Map();
+      locks = computeLocks(allContents, passed);
+    }
+
     res.json({
       success: true,
       data: {
         ...course,
         sections: course.sections.map((section) => ({
           ...section,
-          contents: section.contents.map((c) => ({ ...c, isCompleted: completedContentIds.has(c.id) })),
+          contents: section.contents.map((c) => {
+            const lock = locks.get(c.id);
+            return { ...c, isCompleted: completedContentIds.has(c.id), isLocked: Boolean(lock?.locked), lockReason: lock?.locked ? lock.reason : null };
+          }),
         })),
         isEnrolled,
         accessExpiresAt,

@@ -1,14 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate, authorize, optionalAuth } = require('../middleware/auth');
-const { imageUpload, videoUpload, documentUpload, quizDocUpload, sheetTemplateUpload } = require('../middleware/upload');
+const { imageUpload, videoUpload, documentUpload, quizDocUpload, sheetTemplateUpload, assignmentUpload } = require('../middleware/upload');
 const {
   getCourses, getCourseBySlug, createCourse, updateCourse, deleteCourse,
   uploadThumbnail, uploadPreviewVideo, togglePublish, adminGetCourses, adminGetCourse,
   initPreviewMultipart, completePreviewMultipart, abortPreviewMultipart, adminGetCourseEnrollments, adminSetEnrollmentAccess,
 } = require('../controllers/courseController');
 const {
-  createSection, updateSection, deleteSection, reorderSections,
+  createSection, updateSection, deleteSection, reorderSections, reorderContents,
   createContent, uploadContent, getPresignedUrl, updateContent, deleteContent,
   getContentForStudent, updateProgress, syncContentDuration,
   initContentMultipart, completeContentMultipart, abortContentMultipart,
@@ -17,8 +17,17 @@ const {
   listQuizzes, getQuizAdmin, createQuiz, updateQuiz, deleteQuiz,
   addQuestion, updateQuestion, deleteQuestion, listQuizAttempts,
   previewImport, bulkAddQuestions, getQuizAnalytics,
-  getAssessment, startAttempt, saveProgress, submitAttempt,
+  getAssessment, startAttempt, saveProgress, answerQuestion, submitAttempt,
 } = require('../controllers/assessmentController');
+const assignments = require('../controllers/assignmentController');
+
+// One file per request; multer errors (too large) become a clear 400
+const singleFile = (field) => (req, res, next) => {
+  assignmentUpload.single(field)(req, res, (err) => {
+    if (err) return res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'The file is too large.' : err.message });
+    next();
+  });
+};
 const {
   adminListSheets, adminCreateSheet, adminUpdateSheet, adminDeleteSheet, adminGetSheet, adminGetLearnerRows, adminExportSheet,
   learnerListSheets, learnerGetRows, learnerAddRow, learnerUpdateRow, learnerDeleteRow,
@@ -104,6 +113,21 @@ router.put('/admin/:courseId/sections/reorder', ...adminAuth, reorderSections);
 router.post('/admin/sections/:sectionId/contents', ...adminAuth, createContent);
 router.put('/admin/contents/:id', ...adminAuth, updateContent);
 router.delete('/admin/contents/:id', ...adminAuth, deleteContent);
+router.put('/admin/sections/:sectionId/contents/reorder', ...adminAuth, reorderContents);
+
+// Assignment lessons
+router.get('/admin/contents/:id/assignment', ...adminAuth, assignments.adminGetAssignment);
+router.put('/admin/contents/:id/assignment', ...adminAuth, assignments.adminUpdateAssignment);
+router.post('/admin/contents/:id/assignment/upload-brief', ...adminAuth, singleFile('file'), assignments.adminAddBrief);
+router.put('/admin/assignment-briefs/:briefId', ...adminAuth, assignments.adminRenameBrief);
+router.delete('/admin/assignment-briefs/:briefId', ...adminAuth, assignments.adminDeleteBrief);
+router.get('/admin/assignment-briefs/:briefId/file', ...adminAuth, assignments.adminBriefFile);
+router.get('/admin/contents/:id/submissions', ...adminAuth, assignments.adminListSubmissions);
+router.get('/admin/contents/:id/learners', ...adminAuth, assignments.adminAssignmentLearners);
+router.post('/admin/contents/:id/extensions', ...adminAuth, assignments.adminGrantExtension);
+router.get('/admin/submissions/:id', ...adminAuth, assignments.adminGetSubmission);
+router.get('/admin/submissions/:id/file', ...adminAuth, assignments.adminSubmissionFile);
+router.put('/admin/submissions/:id/mark', ...adminAuth, assignments.adminMarkSubmission);
 router.post('/admin/contents/:id/upload-video', ...adminAuth, videoUpload.single('video'), uploadContent);
 router.post('/admin/contents/:id/upload-doc', ...adminAuth, documentUpload.single('document'), uploadContent);
 router.get('/admin/contents/:id/presigned-url', ...adminAuth, getPresignedUrl);
@@ -220,7 +244,14 @@ router.delete('/student/sheets/:id/rows/:rowId', ...studentAuth, learnerDeleteRo
 router.get('/student/assessments/:id', ...studentAuth, getAssessment);
 router.post('/student/assessments/:id/start', ...studentAuth, startAttempt);
 router.put('/student/attempts/:attemptId', ...studentAuth, saveProgress);
+router.post('/student/attempts/:attemptId/answer', ...studentAuth, answerQuestion);
 router.post('/student/attempts/:attemptId/submit', ...studentAuth, submitAttempt);
+
+// Assignments
+router.get('/student/assignments/:contentId', ...studentAuth, assignments.learnerGetAssignment);
+router.get('/student/assignments/:contentId/brief', ...studentAuth, assignments.learnerBriefFile);
+router.post('/student/assignments/:contentId/upload', ...studentAuth, singleFile('file'), assignments.learnerSubmit);
+router.get('/student/assignment-submissions/:id/file', ...studentAuth, assignments.learnerSubmissionFile);
 
 // ==================== PUBLIC CERTIFICATE VERIFICATION ====================
 // Certificate PDF, rendered on demand. Uses the unguessable public certificate ID.

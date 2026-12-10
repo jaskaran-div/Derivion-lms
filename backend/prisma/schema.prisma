@@ -307,6 +307,9 @@ model User {
   payments             Payment[]
   progress             ContentProgress[]
   assessmentAttempts   AssessmentAttempt[]
+  assignmentSubmissions AssignmentSubmission[] @relation("SubmissionLearner")
+  markedSubmissions    AssignmentSubmission[] @relation("SubmissionMarker")
+  assignmentExtensions AssignmentExtension[]
   forumPosts           ForumPost[]
   forumReplies         ForumReply[]
   certificates         Certificate[]
@@ -489,6 +492,8 @@ model Content {
   fileSize      Int?
   mimeType      String?
   assessmentId  String?     // set when type = QUIZ
+  // Lesson stays locked for a learner until they pass every quiz lesson listed here (same course)
+  unlockAfterQuizContentIds String[] @default([])
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
@@ -496,6 +501,10 @@ model Content {
   assessment    Assessment? @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
   progress      ContentProgress[]
   notes         LessonNote[]
+  assignment    AssignmentConfig?
+  briefs        AssignmentBrief[]
+  submissions   AssignmentSubmission[]
+  extensions    AssignmentExtension[]
 
   @@index([sectionId])
   @@index([assessmentId])
@@ -589,6 +598,15 @@ model Assessment {
   shuffleQuestions Boolean     @default(false)
   shuffleOptions   Boolean     @default(false)
   showResultsAfter Boolean     @default(true)
+  // Random draw from the bank: null = every question (the original behaviour)
+  questionsPerAttempt Int?
+  spreadAcrossTags    Boolean  @default(false)
+  // Attempt rules: null / false = no restriction
+  minHoursBetweenAttempts    Int?
+  cooldownDaysAfterFinalFail Int?
+  oneQuestionAtATime         Boolean @default(false)
+  requireDeclaration         Boolean @default(false)
+  declarationText            String?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
@@ -613,6 +631,7 @@ model Question {
   order        Int          @default(0)
   difficulty   String       @default("medium") // easy, medium, hard
   tags         String[]
+  tag          String?      // assessment criterion, e.g. "AC 1.1"
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
@@ -639,6 +658,15 @@ model AssessmentAttempt {
   startedAt    DateTime   @default(now())
   expiresAt    DateTime?
   completedAt  DateTime?
+  // true when the attempt got a random subset: marking then uses exactly questionOrder
+  isDrawn      Boolean    @default(false)
+  declarationAcceptedAt DateTime?
+  ipAddress    String?
+  submitIp     String?
+  userAgent    String?
+  questionTimes Json?     // { questionId: seconds spent }
+  currentIndex Int        @default(0) // one-question-at-a-time: next question to show
+  currentShownAt DateTime?
 
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
@@ -955,4 +983,98 @@ model IntegrationNonce {
 
   @@index([createdAt])
   @@map("integration_nonces")
+}
+
+// ==================== ASSIGNMENTS (file submission marked by an assessor) ====================
+
+model AssignmentConfig {
+  id                String    @id @default(uuid())
+  contentId         String    @unique
+  instructions      String?
+  allowedTypes      String[]  @default(["pdf", "docx"])
+  maxSizeMb         Int       @default(20)
+  windowDays        Int       @default(14)
+  declarationText   String?
+  taskCount         Int       @default(12)
+  maxMarksPerTask   Int       @default(5)
+  minMarksPerTask   Int       @default(3)
+  // [{ "grade": "Distinction", "min": 51 }, ...] highest first; below the lowest = Not yet met
+  gradeBands        Json?
+  autoAssignVersion Boolean   @default(true)
+  publishedAt       DateTime? // first time the lesson was published; the window cannot start before it
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@map("assignment_configs")
+}
+
+model AssignmentBrief {
+  id        String   @id @default(uuid())
+  contentId String
+  versionNo Int
+  label     String
+  s3Key     String
+  fileName  String
+  fileSize  Int?
+  createdAt DateTime @default(now())
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([contentId, versionNo])
+  @@map("assignment_briefs")
+}
+
+model AssignmentSubmission {
+  id                    String    @id @default(uuid())
+  contentId             String
+  userId                String
+  attemptNo             Int
+  versionNo             Int
+  s3Key                 String
+  fileName              String
+  fileSize              Int?
+  mimeType              String?
+  submittedAt           DateTime  @default(now())
+  deadlineAt            DateTime? // deadline that applied (including any extension)
+  isLate                Boolean   @default(false)
+  ipAddress             String?
+  userAgent             String?
+  declarationAcceptedAt DateTime?
+  status                String    @default("SUBMITTED") // SUBMITTED | MARKED | NOT_YET_MET
+  marks                 Json? // [task1, task2, ...]
+  totalMarks            Int?
+  grade                 String?
+  feedback              String?
+  markedById            String?
+  markedAt              DateTime?
+  releasedAt            DateTime?
+
+  content  Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  user     User    @relation("SubmissionLearner", fields: [userId], references: [id], onDelete: Cascade)
+  markedBy User?   @relation("SubmissionMarker", fields: [markedById], references: [id], onDelete: SetNull)
+
+  @@unique([contentId, userId, attemptNo])
+  @@index([contentId, status])
+  @@index([userId])
+  @@map("assignment_submissions")
+}
+
+// One-time deadline extension for one learner on one assignment attempt
+model AssignmentExtension {
+  id          String   @id @default(uuid())
+  contentId   String
+  userId      String
+  attemptNo   Int
+  extraDays   Int
+  reason      String?
+  grantedById String?
+  createdAt   DateTime @default(now())
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contentId, userId])
+  @@map("assignment_extensions")
 }

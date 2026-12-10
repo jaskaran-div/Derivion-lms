@@ -2,6 +2,7 @@ const prisma = require('../config/database');
 const cache = require('../config/cache');
 const { getActiveEnrollment, recomputeCourseProgress } = require('../services/progress');
 const { logActivity } = require('./auditController');
+const { lessonLock } = require('../services/prerequisites');
 const {
   uploadToS3, generateS3Key, deleteFromS3, getPresignedUploadUrl, getPresignedDownloadUrl,
   isAwsConfigured, createMultipartUpload, getUploadPartUrl, abortMultipartUpload,
@@ -18,7 +19,7 @@ const lessonMetaKey = (id) => `courses:lesson-meta:${id}`;
 const loadLessonMeta = async (id) => (await cache.wrap(lessonMetaKey(id), 120, async () => (
   await prisma.content.findUnique({
     where: { id },
-    select: { id: true, type: true, duration: true, isPublished: true, section: { select: { courseId: true, isPublished: true } } },
+    select: { id: true, title: true, type: true, assessmentId: true, unlockAfterQuizContentIds: true, duration: true, isPublished: true, section: { select: { courseId: true, isPublished: true } } },
   })
 ) || false)) || null;
 
@@ -101,6 +102,24 @@ const reorderSections = async (req, res) => {
   }
 };
 
+// PUT /api/admin/sections/:sectionId/contents/reorder  { ids: [contentId, ...] } — the section's lessons in their new order
+const reorderContents = async (req, res) => {
+  try {
+    const { sectionId } = req.params;
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String) : [];
+    const existing = await prisma.content.findMany({ where: { sectionId }, select: { id: true } });
+    const known = new Set(existing.map((c) => c.id));
+    if (!ids.length || ids.length !== known.size || new Set(ids).size !== ids.length || ids.some((id) => !known.has(id))) {
+      return res.status(400).json({ success: false, message: 'Send every lesson of this section exactly once.' });
+    }
+    await prisma.$transaction(ids.map((id, order) => prisma.content.update({ where: { id }, data: { order } })));
+    res.json({ success: true, message: 'Lessons reordered.' });
+  } catch (error) {
+    console.error('reorderContents error:', error);
+    res.status(500).json({ success: false, message: 'Failed to reorder lessons.' });
+  }
+};
+
 const updateCourseStats = async (courseId) => {
   if (!courseId) return;
   try {
@@ -152,6 +171,8 @@ const createContent = async (req, res) => {
         isPublished: true,
         sectionId,
         order: (lastContent?.order ?? -1) + 1,
+        // Assignment lessons get their settings row with the default marking scheme
+        ...(type === 'ASSIGNMENT' && { assignment: { create: { publishedAt: new Date() } } }),
       },
     });
 
@@ -419,7 +440,23 @@ const updateContent = async (req, res) => {
     if (body.duration !== undefined && Number.isFinite(parseInt(body.duration, 10))) data.duration = Math.max(0, parseInt(body.duration, 10));
     if (body.order !== undefined && Number.isFinite(parseInt(body.order, 10))) data.order = parseInt(body.order, 10);
 
+    if (body.unlockAfterQuizContentIds !== undefined) {
+      const current = await prisma.content.findUnique({ where: { id }, select: { section: { select: { courseId: true } } } });
+      if (!current) return res.status(404).json({ success: false, message: 'Content not found.' });
+      const wanted = [...new Set((Array.isArray(body.unlockAfterQuizContentIds) ? body.unlockAfterQuizContentIds : []).map(String))].filter((x) => x !== id);
+      const valid = wanted.length ? await prisma.content.findMany({
+        where: { id: { in: wanted }, type: 'QUIZ', assessmentId: { not: null }, section: { courseId: current.section.courseId } },
+        select: { id: true },
+      }) : [];
+      if (valid.length !== wanted.length) return res.status(400).json({ success: false, message: 'Prerequisites must be quiz lessons of this course.' });
+      data.unlockAfterQuizContentIds = wanted;
+    }
+
     const content = await prisma.content.update({ where: { id }, data });
+    // The submission window of an assignment can only start once it is published
+    if (content.type === 'ASSIGNMENT' && content.isPublished) {
+      await prisma.assignmentConfig.updateMany({ where: { contentId: id, publishedAt: null }, data: { publishedAt: new Date() } });
+    }
 
     const section = await prisma.section.findUnique({
       where: { id: content.sectionId },
@@ -480,6 +517,11 @@ const getContentForStudent = async (req, res) => {
       }
     }
 
+    if (!isAdmin) {
+      const lock = await lessonLock(req.user.id, content);
+      if (lock.locked) return res.status(403).json({ success: false, message: lock.reason, locked: true });
+    }
+
     // Short-lived signed URL; the player asks again if it expires mid-session
     let streamUrl = content.cloudFrontUrl;
     if (content.s3Key) {
@@ -524,6 +566,13 @@ const updateProgress = async (req, res) => {
 
     if (isCompleted === true && content.type === 'QUIZ') {
       return res.status(400).json({ success: false, message: 'Pass the quiz to complete this lesson.' });
+    }
+    if (isCompleted === true && content.type === 'ASSIGNMENT') {
+      return res.status(400).json({ success: false, message: 'This lesson is completed when your assignment is marked as achieved.' });
+    }
+    if (content.unlockAfterQuizContentIds && content.unlockAfterQuizContentIds.length) {
+      const lock = await lessonLock(req.user.id, content);
+      if (lock.locked) return res.status(403).json({ success: false, message: lock.reason, locked: true });
     }
 
     // Never decrement watchedSeconds, and never beyond the lesson length
@@ -612,7 +661,7 @@ const syncContentDuration = async (req, res) => {
 };
 
 module.exports = {
-  createSection, updateSection, deleteSection, reorderSections,
+  createSection, updateSection, deleteSection, reorderSections, reorderContents,
   createContent, uploadContent, getPresignedUrl, updateContent, deleteContent,
   getContentForStudent, updateProgress, syncContentDuration,
   initContentMultipart, completeContentMultipart, abortContentMultipart,

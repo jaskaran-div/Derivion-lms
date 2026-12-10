@@ -81,4 +81,11 @@ const generalUpload = multer({
   limits: { fileSize: 100 * 1024 * 1024 }, // 100MB
 });
 
-module.exports = { videoUpload, documentUpload, imageUpload, generalUpload, quizDocUpload, sheetTemplateUpload };
+// Assignment briefs and learner submissions. The type and size limits of each assignment are checked
+// by the controller; this is only the hard ceiling (nginx allows 50 MB).
+const assignmentUpload = multer({
+  storage,
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 },
+});
+
+module.exports = { videoUpload, documentUpload, imageUpload, generalUpload, quizDocUpload, sheetTemplateUpload, assignmentUpload };

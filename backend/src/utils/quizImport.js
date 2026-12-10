@@ -19,6 +19,8 @@ const OPTION_RE = /^(\*)?\s*\(?([a-f])\s*[).:\-]\s*(.+)$/i;
 const ANSWER_RE = /^(?:ans(?:wer)?|correct(?:\s+answer)?|key)\s*[:\-.]?\s*(?:\(?([a-f])\)?(?:[).:]|\s|$))?\s*(.*)$/i;
 const EXPLANATION_RE = /^(?:explanation|exp|reason|solution)\s*[:\-]\s*(.+)$/i;
 const MARKS_RE = /^(?:marks?|points?|score)\s*[:\-]\s*(\d+)/i;
+// Optional assessment criterion: "Tag: AC 1.1"
+const TAG_RE = /^tags?\s*[:\-]\s*(.+)$/i;
 
 const decodeEntities = (s) =>
   s
@@ -128,7 +130,7 @@ const parseQuestions = (text) => {
   let lastField = null; // 'text' | 'option' | 'explanation'
 
   const start = (number, qText) => {
-    cur = { number, text: qText, options: [], markedCorrect: null, answerLetter: null, answerText: null, explanation: null, points: 1 };
+    cur = { number, text: qText, options: [], markedCorrect: null, answerLetter: null, answerText: null, explanation: null, points: 1, tag: null };
     blocks.push(cur);
     lastField = 'text';
   };
@@ -136,6 +138,7 @@ const parseQuestions = (text) => {
   for (const line of lines) {
     let m;
     // Answer/explanation/marks lines are checked before options so "A) ..." can't swallow them
+    if (cur && (m = line.match(TAG_RE))) { cur.tag = m[1].trim().slice(0, 50); lastField = null; continue; }
     if (cur && (m = line.match(MARKS_RE))) { cur.points = Math.max(1, parseInt(m[1], 10)); continue; }
     if (cur && (m = line.match(EXPLANATION_RE))) { cur.explanation = m[1].trim(); lastField = 'explanation'; continue; }
     if (cur && cur.options.length > 0 && (m = line.match(ANSWER_RE))) {
@@ -183,6 +186,7 @@ const parseQuestions = (text) => {
       correctAnswer: correct,
       explanation: b.explanation || '',
       points: b.points,
+      ...(b.tag && { tag: b.tag }),
     });
   });
 

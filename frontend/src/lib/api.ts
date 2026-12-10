@@ -235,6 +235,8 @@ export const coursesAPI = {
   updateContent: (id: string, data: object) =>
     api.put(`/courses/admin/contents/${id}`, data),
   deleteContent: (id: string) => api.delete(`/courses/admin/contents/${id}`),
+  reorderContents: (sectionId: string, ids: string[]) =>
+    api.put(`/courses/admin/sections/${sectionId}/contents/reorder`, { ids }),
   // `meta` (duration read from the file in the browser) is awaited only when the upload is saved, so it
   // never delays the transfer; the lesson's length is then known without anyone playing it first
   uploadVideo: (id: string, file: File, onProgress?: (p: number) => void, meta?: Promise<VideoMeta>) =>
@@ -312,9 +314,50 @@ export const quizAPI = {
   // Student
   getInfo: (id: string, contentId?: string) =>
     api.get(`/courses/student/assessments/${id}`, { params: contentId ? { contentId } : {} }),
-  start: (id: string, contentId?: string) => api.post(`/courses/student/assessments/${id}/start`, { contentId }),
+  start: (id: string, contentId?: string, declarationAccepted?: boolean) =>
+    api.post(`/courses/student/assessments/${id}/start`, { contentId, ...(declarationAccepted ? { declarationAccepted: true } : {}) }),
+  answer: (attemptId: string, data: object) => api.post(`/courses/student/attempts/${attemptId}/answer`, data),
   save: (attemptId: string, data: object) => api.put(`/courses/student/attempts/${attemptId}`, data),
   submit: (attemptId: string, data: object) => api.post(`/courses/student/attempts/${attemptId}/submit`, data),
+};
+
+// ==================== ASSIGNMENTS ====================
+export const assignmentAPI = {
+  // Admin / assessor
+  get: (contentId: string) => api.get(`/courses/admin/contents/${contentId}/assignment`),
+  update: (contentId: string, data: object) => api.put(`/courses/admin/contents/${contentId}/assignment`, data),
+  addBrief: (contentId: string, file: File, label: string) => {
+    const form = new FormData();
+    form.append("label", label);
+    form.append("file", file);
+    return api.post(`/courses/admin/contents/${contentId}/assignment/upload-brief`, form, {
+      headers: { "Content-Type": "multipart/form-data" },
+      timeout: 0,
+    });
+  },
+  renameBrief: (briefId: string, label: string) => api.put(`/courses/admin/assignment-briefs/${briefId}`, { label }),
+  deleteBrief: (briefId: string) => api.delete(`/courses/admin/assignment-briefs/${briefId}`),
+  briefFile: (briefId: string) => api.get(`/courses/admin/assignment-briefs/${briefId}/file`),
+  submissions: (contentId: string) => api.get(`/courses/admin/contents/${contentId}/submissions`),
+  learners: (contentId: string) => api.get(`/courses/admin/contents/${contentId}/learners`),
+  grantExtension: (contentId: string, data: object) => api.post(`/courses/admin/contents/${contentId}/extensions`, data),
+  submission: (id: string) => api.get(`/courses/admin/submissions/${id}`),
+  submissionFile: (id: string) => api.get(`/courses/admin/submissions/${id}/file`),
+  mark: (id: string, data: object) => api.put(`/courses/admin/submissions/${id}/mark`, data),
+  // Learner
+  mine: (contentId: string) => api.get(`/courses/student/assignments/${contentId}`),
+  myBrief: (contentId: string) => api.get(`/courses/student/assignments/${contentId}/brief`),
+  submit: (contentId: string, file: File, onProgress?: (p: number) => void) => {
+    const form = new FormData();
+    form.append("declarationAccepted", "true");
+    form.append("file", file);
+    return api.post(`/courses/student/assignments/${contentId}/upload`, form, {
+      headers: { "Content-Type": "multipart/form-data" },
+      timeout: 0,
+      onUploadProgress: (e) => { if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100)); },
+    });
+  },
+  mySubmissionFile: (id: string) => api.get(`/courses/student/assignment-submissions/${id}/file`),
 };
 
 // ==================== USERS ====================

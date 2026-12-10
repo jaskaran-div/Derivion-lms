@@ -14,6 +14,7 @@ D) Hyperlinks and Text Markup Language
 Answer: A
 Explanation: HTML is the standard markup language for web pages.
 Marks: 1
+Tag: AC 1.1
 
 Q2. Which tag is used to create a hyperlink?
 A) <img>
@@ -34,6 +35,7 @@ interface ParsedQuestion {
   correctAnswer: number;
   explanation: string;
   points: number;
+  tag?: string;
 }
 
 interface ParseError {
@@ -153,6 +155,7 @@ export default function QuizImportModal({ quizId, onClose, onImported }: { quizI
                 <li>Options start with <code>A)</code>, <code>B)</code>… (also <code>a.</code> or <code>(A)</code>). 2–6 options per question.</li>
                 <li><code>Answer: B</code> gives the correct option. You can also write the option text, or put <code>*</code> before the correct option.</li>
                 <li><code>Explanation:</code> and <code>Marks:</code> are optional (marks default to 1).</li>
+                <li><code>Tag: AC 1.1</code> is optional: the assessment criterion, used to spread random draws.</li>
                 <li>Works the same in Word: type it like this, one item per line.</li>
               </ul>
             </>
@@ -214,6 +217,7 @@ export default function QuizImportModal({ quizId, onClose, onImported }: { quizI
                         ))}
                       </div>
                       {q.explanation && <div style={{ fontSize: 12, color: "var(--gray-500)", marginTop: 6 }}>💡 {q.explanation}</div>}
+                      {q.tag && <span className="badge badge-gray" style={{ fontSize: 11, marginTop: 6 }}>{q.tag}</span>}
                     </div>
                   </label>
                 ))}
