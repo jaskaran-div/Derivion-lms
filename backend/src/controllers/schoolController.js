@@ -1,5 +1,4 @@
 const prisma = require('../config/database');
-const { logAudit } = require('./auditController');
 const { schoolStudentWhere, schoolTeacherWhere } = require('../services/learners');
 const { sendCSV, isoDate } = require('../utils/csv');
 
@@ -120,15 +119,6 @@ const createSchool = async (req, res) => {
         code: code.toUpperCase().trim(),
         address, city, state, pincode, phone, email,
       },
-    });
-
-    await logAudit({
-      userId: req.user.id,
-      action: 'SCHOOL_CREATED',
-      targetId: school.id,
-      targetType: 'school',
-      details: { schoolName: school.name, schoolCode: school.code },
-      req,
     });
 
     res.status(201).json({ success: true, message: 'School created.', data: school });
@@ -266,15 +256,6 @@ const createClass = async (req, res) => {
         update: {},
       });
     }
-
-    await logAudit({
-      userId: req.user.id,
-      action: 'CLASS_ASSIGNED',
-      targetId: cls.id,
-      targetType: 'class',
-      details: { className: cls.name, schoolId: req.params.id },
-      req,
-    });
 
     res.status(201).json({ success: true, data: cls });
   } catch (error) {
@@ -679,8 +660,6 @@ const exportSchools = async (req, res) => {
       ]);
       return { ...heads, enrollments, completed, certificates };
     }));
-
-    await logAudit({ userId: req.user.id, action: 'ADMIN_ACTION', details: { action: 'SCHOOLS_EXPORT', rows: schools.length }, req });
 
     sendCSV(
       res,

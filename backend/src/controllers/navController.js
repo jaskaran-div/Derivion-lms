@@ -77,7 +77,6 @@ const teacherIndicators = async (user) => {
 };
 
 const adminIndicators = async (user) => {
-  // The audit-log retention warning arrives as a notification linked to /admin/audit-logs (see jobs/cleanup)
   const [chats, users, schools, payments, imports, attempts] = await Promise.all([
     unreadChats(user),
     latest(prisma.user.findFirst({ where: { id: { not: user.id } }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } })),

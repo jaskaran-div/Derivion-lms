@@ -65,9 +65,6 @@ const handleOnboardingCompleted = async (tx, data) => {
     tx.course.findUnique({ where: { id: enrollment.courseId }, select: { title: true, slug: true } }),
   ]);
   await lifecycle.onOnboardingCompleted(tx, { user, course, enrollment });
-  await tx.auditLog.create({
-    data: { userId: enrollment.userId, action: 'ACTIVITY', targetId: enrollment.id, targetType: 'enrollment', details: { event: 'ONBOARDING_COMPLETED', source: 'operations', enrollmentNo: data.enrollment_no || null } },
-  });
   await tx.notification.create({
     data: {
       userId: enrollment.userId,
@@ -117,7 +114,6 @@ const retryEmail = async (req, res) => {
   try {
     const ok = await emailService.retry(req.params.id);
     if (!ok) return fail(res, 409, 'not_retryable', 'Only failed emails can be retried.');
-    await prisma.auditLog.create({ data: { action: 'ADMIN_ACTION', targetId: req.params.id, targetType: 'email', details: { event: 'EMAIL_RETRY', via: 'operations' } } });
     return res.json({ status: 'queued' });
   } catch (err) {
     console.error('Retry email (operations) failed:', err);

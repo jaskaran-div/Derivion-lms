@@ -361,18 +361,12 @@ const getStudent = async (req, res) => {
     });
     if (!student) return res.status(404).json({ success: false, message: 'Student not found.' });
 
-    const [lessons, watch, activity] = await Promise.all([
+    const [lessons, watch] = await Promise.all([
       prisma.contentProgress.findMany({
         where: { userId: student.id, isCompleted: true },
         select: { content: { select: { section: { select: { courseId: true } } } } },
       }),
       prisma.contentProgress.aggregate({ where: { userId: student.id }, _sum: { watchedSeconds: true } }),
-      prisma.auditLog.findMany({
-        where: { userId: student.id, action: { in: ['LOGIN', 'LOGOUT', 'ACTIVITY'] } },
-        orderBy: { createdAt: 'desc' },
-        take: 15,
-        select: { id: true, action: true, details: true, createdAt: true },
-      }),
     ]);
     const lessonsByCourse = {};
     for (const l of lessons) {
@@ -400,7 +394,6 @@ const getStudent = async (req, res) => {
           certificate: student.certificates.find((c) => c.course.id === e.course.id) || null,
         })),
         watchSeconds: watch._sum.watchedSeconds || 0,
-        recentActivity: activity,
       },
     });
   } catch (error) {

@@ -48,7 +48,6 @@ const {
 const {
   getOverview, getCourseAnalytics, getAtRiskStudents, getClassReport, exportStudentsCSV,
 } = require('../controllers/analyticsController');
-const { listAuditLogs, exportAuditLogs, recordClientActivity, logActivity } = require('../controllers/auditController');
 const { getNavIndicators, markReadByLink } = require('../controllers/navController');
 const { learnerEditBlocked } = require('../controllers/authController');
 const { notifyUsers, notifyUser } = require('../services/notify');
@@ -131,12 +130,7 @@ router.get('/admin/analytics/at-risk', ...adminAuth, getAtRiskStudents);
 router.get('/admin/analytics/class-report/:classId', ...adminAuth, getClassReport);
 router.get('/admin/analytics/export/students', ...adminAuth, exportStudentsCSV);
 
-// Audit logs
-router.get('/admin/audit-logs', ...adminAuth, listAuditLogs);
-router.get('/admin/audit-logs/export', ...adminAuth, exportAuditLogs);
-
-// Activity reported by the app (page visits, downloads) and the sidebar "new" dots
-router.post('/activity', authenticate, recordClientActivity);
+// The sidebar "new" dots
 router.get('/nav/indicators', authenticate, getNavIndicators);
 
 router.get('/admin/support', ...adminAuth, adminListThreads);
@@ -448,7 +442,6 @@ router.post('/courses/:courseId/forum', ...studentAuth, async (req, res) => {
       data: { title, content, userId: req.user.id, courseId: req.params.courseId },
       include: { user: { select: { firstName: true, lastName: true, avatar: true } } },
     });
-    logActivity(req, 'FORUM_POST', { targetId: post.id, targetType: 'forum_post', title, courseId: req.params.courseId });
     res.status(201).json({ success: true, data: post });
   } catch {
     res.status(500).json({ success: false, message: 'Failed to create post.' });
@@ -493,7 +486,6 @@ router.post('/forum/posts/:postId/reply', ...studentAuth, async (req, res) => {
       data: { content, userId: req.user.id, postId: post.id },
       include: { user: { select: { firstName: true, lastName: true, avatar: true, role: true } } },
     });
-    logActivity(req, 'FORUM_REPLY', { targetId: post.id, targetType: 'forum_post' });
     res.status(201).json({ success: true, data: reply });
   } catch {
     res.status(500).json({ success: false, message: 'Failed to add reply.' });

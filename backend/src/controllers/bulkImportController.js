@@ -4,7 +4,6 @@ const { accessExpiryForCourse } = require('../services/progress');
 const lifecycle = require('../services/lifecycle');
 const { generateUsername, generatePassword, studentEmail } = require('../utils/credentials');
 const { teacherSchoolId } = require('../services/learners');
-const { logAudit } = require('./auditController');
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -295,15 +294,6 @@ const importStudents = async (req, res) => {
         results: sanitizedResults,
         completedAt: new Date(),
       },
-    });
-
-    await logAudit({
-      userId: teacherId,
-      action: 'BULK_IMPORT',
-      targetId: job.id,
-      targetType: 'studentImportJob',
-      details: { totalRows: rows.length, successCount, failedCount, skippedCount },
-      req,
     });
 
     res.json({

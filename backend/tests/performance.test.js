@@ -42,7 +42,6 @@ const prisma = {
     count: track('course.count', async () => db.courses.length),
   },
   siteSettings: { findMany: async () => [] },
-  auditLog: { create: async () => ({}) },
 };
 installMockModule(require.resolve('../src/config/database'), prisma);
 

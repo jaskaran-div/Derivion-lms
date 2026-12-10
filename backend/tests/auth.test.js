@@ -43,7 +43,6 @@ const prisma = {
     upsert: async ({ create }) => { db.revoked.push(create); return create; },
   },
   siteSettings: { findMany: async () => Object.entries(storedSettings).map(([key, value]) => ({ key, value: JSON.stringify(value) })) },
-  auditLog: { create: async () => ({}) },
 };
 
 installMockModule(require.resolve('../src/config/database'), prisma);

@@ -69,24 +69,6 @@ enum ImportStatus {
   FAILED
 }
 
-enum AuditAction {
-  LOGIN
-  LOGOUT
-  PASSWORD_CHANGE
-  ROLE_CHANGE
-  USER_CREATED
-  USER_DELETED
-  STUDENT_IMPORTED
-  ENROLLMENT_CREATED
-  PAYMENT_VERIFIED
-  CERTIFICATE_ISSUED
-  SCHOOL_CREATED
-  CLASS_ASSIGNED
-  BULK_IMPORT
-  ADMIN_ACTION
-  ACTIVITY // learner/staff activity after login (lesson opened, quiz submitted, page visited…)
-}
-
 // ==================== SCHOOL MANAGEMENT ====================
 
 model School {
@@ -250,27 +232,6 @@ model StudentImportJob {
   @@map("student_import_jobs")
 }
 
-// ==================== AUDIT LOG ====================
-
-model AuditLog {
-  id          String      @id @default(uuid())
-  userId      String?     // Who performed the action
-  targetId    String?     // Affected entity ID
-  targetType  String?     // 'user', 'school', 'enrollment', etc.
-  action      AuditAction
-  details     Json?       // Extra context
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime    @default(now())
-
-  user        User?       @relation("AuditLogs", fields: [userId], references: [id], onDelete: SetNull)
-
-  @@index([userId])
-  @@index([action])
-  @@index([createdAt])
-  @@map("audit_logs")
-}
-
 // ==================== CORE USER ====================
 
 model User {
@@ -323,7 +284,6 @@ model User {
   teacherAssignments   TeacherClassAssignment[] @relation("TeacherAssignments")
   classesAsTeacher     Class[]      @relation("ClassTeacher")
   importJobs           StudentImportJob[] @relation("ImportJobs")
-  auditLogs            AuditLog[]   @relation("AuditLogs")
   revokedTokens        RevokedToken[]
   mentorSessions       MentorSession[] @relation("MentorSessionCreator")
   bookmarks            CourseBookmark[]

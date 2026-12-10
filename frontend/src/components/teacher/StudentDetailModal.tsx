@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { Award, BookOpen, Download, ExternalLink, Plus, X } from "lucide-react";
-import { activityAPI, apiErrorMessage, certificatePdfUrl, teacherAPI } from "@/lib/api";
+import { apiErrorMessage, certificatePdfUrl, teacherAPI } from "@/lib/api";
 
 interface Certificate {
   id: string;
@@ -42,7 +42,6 @@ interface StudentDetail {
   certificates: Certificate[];
   assessmentAttempts: { id: string; score: string | number; isPassed: boolean; completedAt?: string | null; assessment: { title: string } }[];
   watchSeconds: number;
-  recentActivity: { id: string; action: string; details?: { event?: string; path?: string; lesson?: string; quiz?: string } | null; createdAt: string }[];
 }
 
 const fmtDate = (iso?: string | null) =>
@@ -54,27 +53,6 @@ const fmtWatch = (s: number) => {
   const h = Math.floor(s / 3600);
   const m = Math.round((s % 3600) / 60);
   return h ? `${h}h ${m}m` : `${m}m`;
-};
-
-const EVENT_LABELS: Record<string, string> = {
-  LESSON_OPENED: "Opened a lesson",
-  LESSON_COMPLETED: "Completed a lesson",
-  LESSON_UNMARKED: "Unmarked a lesson",
-  QUIZ_STARTED: "Started a quiz",
-  QUIZ_SUBMITTED: "Submitted a quiz",
-  FORUM_POST: "Posted in the forum",
-  FORUM_REPLY: "Replied in the forum",
-  PAGE_VIEW: "Visited",
-  DOWNLOAD: "Downloaded",
-};
-
-const describeActivity = (a: StudentDetail["recentActivity"][number]) => {
-  if (a.action === "LOGIN") return "Signed in";
-  if (a.action === "LOGOUT") return "Signed out";
-  const d = a.details || {};
-  const label = EVENT_LABELS[d.event || ""] || d.event || "Activity";
-  const what = d.lesson || d.quiz || d.path;
-  return what ? `${label}: ${what}` : label;
 };
 
 export default function StudentDetailModal({
@@ -123,7 +101,6 @@ export default function StudentDetailModal({
   };
 
   const downloadCert = (c: Certificate) => {
-    activityAPI.track("DOWNLOAD", { label: `Certificate ${c.certificateNo} (${student?.firstName} ${student?.lastName})` });
     window.open(certificatePdfUrl(c.certificateId, true), "_blank", "noopener");
   };
 
@@ -274,20 +251,6 @@ export default function StudentDetailModal({
                     ))}
                   </div>
                 </>
-              )}
-
-              <h3 className="detail-section-title">Recent activity</h3>
-              {student.recentActivity.length === 0 ? (
-                <p style={{ fontSize: 13, color: "var(--gray-500)" }}>No activity recorded in the last two weeks.</p>
-              ) : (
-                <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                  {student.recentActivity.map((a) => (
-                    <li key={a.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 13 }}>
-                      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{describeActivity(a)}</span>
-                      <span style={{ color: "var(--gray-400)", whiteSpace: "nowrap" }}>{fmtDateTime(a.createdAt)}</span>
-                    </li>
-                  ))}
-                </ul>
               )}
             </>
           )}

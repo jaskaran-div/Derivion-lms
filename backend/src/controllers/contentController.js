@@ -1,7 +1,6 @@
 const prisma = require('../config/database');
 const cache = require('../config/cache');
 const { getActiveEnrollment, recomputeCourseProgress } = require('../services/progress');
-const { logActivity } = require('./auditController');
 const { lessonLock } = require('../services/prerequisites');
 const {
   uploadToS3, generateS3Key, deleteFromS3, getPresignedUploadUrl, getPresignedDownloadUrl,
@@ -565,7 +564,6 @@ const getContentForStudent = async (req, res) => {
     }
 
     const { s3Key, section, ...safe } = content;
-    if (!isAdmin) logActivity(req, 'LESSON_OPENED', { targetId: content.id, targetType: 'content', lesson: content.title, type: content.type, courseId: section.courseId });
     res.json({ success: true, data: { ...safe, courseId: section.courseId, cloudFrontUrl: streamUrl } });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to get content.' });
@@ -642,12 +640,6 @@ const updateProgress = async (req, res) => {
     const completionChanged = isCompleted !== undefined && Boolean(existing?.isCompleted) !== (isCompleted === true);
     const [progress] = await Promise.all([upsert, completionChanged ? null : touchEnrollment()]);
     const course = completionChanged ? await recomputeCourseProgress(req.user.id, courseId) : null;
-    if (completionChanged) {
-      logActivity(req, isCompleted === true ? 'LESSON_COMPLETED' : 'LESSON_UNMARKED', {
-        targetId: id, targetType: 'content', type: content.type, courseId,
-        ...(course?.certificate && { certificateIssued: true }),
-      });
-    }
 
     res.json({
       success: true,

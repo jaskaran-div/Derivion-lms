@@ -511,12 +511,6 @@ export const analyticsAPI = {
     api.get("/admin/analytics/export/students", { params, responseType: "blob" }),
 };
 
-// ==================== AUDIT LOGS ====================
-export const auditAPI = {
-  list: (params?: object) => api.get("/admin/audit-logs", { params }),
-  export: (params?: object) => api.get("/admin/audit-logs/export", { params, responseType: "blob" }),
-};
-
 // ==================== EMAIL DELIVERY & OPERATIONS SYNC ====================
 export const emailsAPI = {
   listEmails: (params?: object) => api.get("/admin/emails", { params }),
@@ -532,9 +526,7 @@ export interface NavIndicators {
 }
 
 export const activityAPI = {
-  // Best effort: activity tracking must never surface an error
-  track: (event: "PAGE_VIEW" | "CLICK" | "DOWNLOAD", data: { path?: string; label?: string }) =>
-    api.post("/activity", { event, ...data }).catch(() => {}),
+  // Sidebar "new" dots
   indicators: () => api.get<{ data: NavIndicators }>("/nav/indicators"),
 };
 

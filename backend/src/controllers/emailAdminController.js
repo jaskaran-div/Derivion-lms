@@ -8,7 +8,6 @@
 const prisma = require('../config/database');
 const emailService = require('../services/emailService');
 const outbox = require('../services/outbox');
-const { logAudit } = require('./auditController');
 
 const page = (req) => {
   const p = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -51,7 +50,6 @@ const retryEmail = async (req, res) => {
   try {
     const ok = await emailService.retry(req.params.id);
     if (!ok) return res.status(409).json({ success: false, message: 'Only failed emails can be retried.' });
-    await logAudit({ userId: req.user.id, action: 'ADMIN_ACTION', targetId: req.params.id, targetType: 'email', details: { event: 'EMAIL_RETRY' }, req });
     res.json({ success: true, message: 'Email queued for another attempt.' });
   } catch (error) {
     console.error('Retry email error:', error);
@@ -90,7 +88,6 @@ const retryOutbox = async (req, res) => {
   try {
     const ok = await outbox.requeueDead(req.params.id);
     if (!ok) return res.status(409).json({ success: false, message: 'Only dead-lettered events can be retried.' });
-    await logAudit({ userId: req.user.id, action: 'ADMIN_ACTION', targetId: req.params.id, targetType: 'outbox_event', details: { event: 'OUTBOX_RETRY' }, req });
     res.json({ success: true, message: 'Event queued for another attempt.' });
   } catch (error) {
     console.error('Retry outbox error:', error);

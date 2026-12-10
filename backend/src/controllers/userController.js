@@ -1,7 +1,6 @@
 const prisma = require('../config/database');
 const { hasAccess, accessExpiryForCourse } = require('../services/progress');
 const lifecycle = require('../services/lifecycle');
-const { logAudit } = require('./auditController');
 const { notifyEnrollment } = require('../services/notify');
 
 // GET /api/admin/users
@@ -117,28 +116,6 @@ const updateUser = async (req, res) => {
       select: { id: true, email: true, firstName: true, lastName: true, role: true, isActive: true },
     });
 
-    if (role && role !== existingUser.role) {
-      await logAudit({
-        userId: req.user.id,
-        action: 'ROLE_CHANGE',
-        targetId: id,
-        targetType: 'user',
-        details: { oldRole: existingUser.role, newRole: role },
-        req,
-      });
-    }
-
-    if (isActive !== undefined && isActive !== existingUser.isActive) {
-      await logAudit({
-        userId: req.user.id,
-        action: 'ADMIN_ACTION',
-        targetId: id,
-        targetType: 'user',
-        details: { action: isActive ? 'ACCOUNT_ACTIVATED' : 'ACCOUNT_DEACTIVATED' },
-        req,
-      });
-    }
-
     // Identity details of a synchronized learner changed: tell Operations (no-op unless eligible and the integration is on)
     try {
       await lifecycle.onLearnerUpdated(prisma, await prisma.user.findUnique({ where: { id } }));
@@ -159,17 +136,7 @@ const deleteUser = async (req, res) => {
     if (id === req.user.id) {
       return res.status(400).json({ success: false, message: 'Cannot delete your own account.' });
     }
-    const target = await prisma.user.findUnique({ where: { id }, select: { email: true, role: true } });
     await prisma.user.delete({ where: { id } });
-
-    await logAudit({
-      userId: req.user.id,
-      action: 'USER_DELETED',
-      targetId: id,
-      targetType: 'user',
-      details: { email: target?.email, role: target?.role },
-      req,
-    });
 
     res.json({ success: true, message: 'User deleted.' });
   } catch (error) {

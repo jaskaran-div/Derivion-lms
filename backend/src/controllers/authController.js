@@ -3,7 +3,6 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const prisma = require('../config/database');
 const { sendEmail, emailTemplates, emailConfigured } = require('../config/email');
-const { logAudit } = require('./auditController');
 const lifecycle = require('../services/lifecycle');
 const { getSettings } = require('../services/settings');
 const { isSchoolLearner } = require('../services/learners');
@@ -176,8 +175,6 @@ const register = async (req, res) => {
       return res.status(503).json({ success: false, message: 'We could not send the verification code to this email. Check the address and try again.' });
     }
 
-    await logAudit({ userId: user.id, action: 'USER_CREATED', targetId: user.id, targetType: 'user', details: { method: 'self_signup' }, req });
-
     return res.status(201).json({
       success: true,
       message: `Account created. We sent a 6-digit code to ${maskEmail(user.email)}.`,
@@ -196,8 +193,6 @@ const completeLogin = async (req, res, user, status = 200) => {
 
   const { accessToken, refreshToken } = generateTokens(user.id, user.role, sid);
   setRefreshCookie(res, refreshToken);
-
-  await logAudit({ userId: user.id, action: 'LOGIN', details: { success: true }, req });
 
   return res.status(status).json({
     success: true,
@@ -222,18 +217,15 @@ const login = async (req, res) => {
     });
 
     if (!user) {
-      await logAudit({ action: 'LOGIN', details: { identifier, success: false, reason: 'user not found' }, req });
       return res.status(401).json({ success: false, message: 'Invalid login ID or password.' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      await logAudit({ userId: user.id, action: 'LOGIN', details: { success: false, reason: 'wrong password' }, req });
       return res.status(401).json({ success: false, message: 'Invalid login ID or password.' });
     }
 
     if (!user.isActive) {
-      await logAudit({ userId: user.id, action: 'LOGIN', details: { success: false, reason: 'account deactivated' }, req });
       return res.status(403).json({ success: false, message: 'Account deactivated. Contact support.' });
     }
 
@@ -287,7 +279,6 @@ const verifyEmailOtp = async (req, res) => {
       await lifecycle.onLearnerVerified(tx, u);
       return u;
     });
-    await logAudit({ userId: user.id, action: 'ACTIVITY', details: { event: 'EMAIL_VERIFIED', method: 'otp' }, req });
     const { subject, html } = emailTemplates.welcome(user.firstName);
     sendEmail({ to: user.email, subject, html });
 
@@ -389,10 +380,6 @@ const logout = async (req, res) => {
     }
     clearRefreshCookie(res);
 
-    if (req.user?.id) {
-      await logAudit({ userId: req.user.id, action: 'LOGOUT', req });
-    }
-
     res.json({ success: true, message: 'Logged out.' });
   } catch {
     res.status(500).json({ success: false, message: 'Logout failed.' });
@@ -460,8 +447,6 @@ const resetPassword = async (req, res) => {
       });
       if (!user.isEmailVerified) await lifecycle.onLearnerVerified(tx, u);
     });
-
-    await logAudit({ userId: user.id, action: 'PASSWORD_CHANGE', details: { method: 'reset' }, req });
 
     res.json({ success: true, message: 'Password reset successful. Please login with your new password.' });
   } catch (error) {
@@ -600,8 +585,6 @@ const changePassword = async (req, res) => {
       where: { id: req.user.id },
       data: { password: hashedPassword, mustChangePassword: false, passwordChangedAt: new Date() },
     });
-
-    await logAudit({ userId: req.user.id, action: 'PASSWORD_CHANGE', details: { method: 'self_change' }, req });
 
     // Tokens issued from now on are valid; give this device a fresh pair
     const { accessToken, refreshToken } = generateTokens(user.id, user.role, req.sessionId);

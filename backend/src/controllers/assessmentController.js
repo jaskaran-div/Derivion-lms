@@ -1,7 +1,6 @@
 const prisma = require('../config/database');
 const { extractText, parseQuestions } = require('../utils/quizImport');
 const { markLessonComplete, accessFilter } = require('../services/progress');
-const { logActivity } = require('./auditController');
 const { usesDraw, drawQuestions, seenQuestionIds, attemptAllowance, gradeAnswers } = require('../services/quizRules');
 const { lessonLock } = require('../services/prerequisites');
 
@@ -609,7 +608,6 @@ const startAttempt = async (req, res) => {
           currentShownAt: quiz.oneQuestionAtATime ? startedAt : null,
         },
       });
-      logActivity(req, 'QUIZ_STARTED', { targetId: quiz.id, targetType: 'assessment', quiz: quiz.title });
     }
 
     res.json({ success: true, data: attemptPayload(quiz, attempt) });
@@ -760,10 +758,6 @@ const submitAttempt = async (req, res) => {
         }
       }
       finalAttempt = await finalizeAttempt(attempt, quiz, { autoSubmitted: !!late || !!req.body.autoSubmitted, submitIp: clientIp(req) });
-      logActivity(req, 'QUIZ_SUBMITTED', {
-        targetId: quiz.id, targetType: 'assessment', quiz: quiz.title,
-        score: Number(finalAttempt.score), passed: finalAttempt.isPassed, autoSubmitted: finalAttempt.autoSubmitted,
-      });
     }
 
     const all = await prisma.assessmentAttempt.findMany({

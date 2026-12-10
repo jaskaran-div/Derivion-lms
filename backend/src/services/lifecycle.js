@@ -110,8 +110,6 @@ const courseDetails = (course) => [
   course.totalLessons ? `${course.totalLessons} lessons` : null,
 ].filter(Boolean).join(' · ') || (course.shortDesc || '').slice(0, 160);
 
-const auditTx = (tx, data) => tx.auditLog.create({ data }).catch((e) => console.error('[Audit]', e.message));
-
 const baseEmailData = (user, course, payment, enrollment, invoice) => ({
   firstName: user.firstName,
   courseTitle: course.title,
@@ -131,7 +129,7 @@ const baseEmailData = (user, course, payment, enrollment, invoice) => ({
  *  - same learner, another course          -> the same, for the NEW enrollment only; general onboarding is untouched
  *  - re-purchase after a refund            -> as above, but if onboarding for that enrollment is already complete it is kept
  *    (confirmation email without a link)
- *  - duplicate payment for a course the learner is already enrolled in -> invoice + confirmation email + audit entry only:
+ *  - duplicate payment for a course the learner is already enrolled in -> invoice + confirmation email only:
  *    no second enrollment, no new link, onboarding status unchanged, nothing sent to Operations
  *
  * `previous` is the enrollment row as it was BEFORE this payment (null when it was just created).
@@ -144,11 +142,6 @@ const onPaymentSucceeded = async (tx, { payment, user, course, enrollment, previ
   const restored = Boolean(previous && previous.status === 'REFUNDED');
   const duplicate = Boolean(previous && !restored && previous.onboardingStatus !== 'NOT_APPLICABLE');
   const onboardingDone = enrollment.onboardingStatus === 'ONBOARDING_COMPLETED';
-
-  await auditTx(tx, {
-    userId: user.id, action: 'PAYMENT_VERIFIED', targetId: payment.id, targetType: 'payment',
-    details: { courseId: course.id, enrollmentId: enrollment.id, invoice: invoice.invoiceNumber, kind: duplicate ? 'duplicate' : restored ? 'restored' : 'new' },
-  });
 
   if (duplicate) {
     await emailService.queue(tx, {
@@ -213,7 +206,6 @@ const onPaymentFailed = async (tx, { payment, user, course, reason }) => {
     aggregateId: payment.id,
     payload: { lms_user_id: user.id, lms_course_id: payment.courseId, payment_reference: payment.razorpayOrderId, reason: reason || null },
   });
-  await auditTx(tx, { userId: user.id, action: 'ACTIVITY', targetId: payment.id, targetType: 'payment', details: { event: 'PAYMENT_FAILED', reason: reason || null } });
   return emailService.queue(tx, {
     dedupeKey: `payment-failed:${payment.id}`, template: 'payment-failed', to: user.email, userId: user.id,
     data: {
@@ -234,7 +226,6 @@ const onPaymentRefunded = async (tx, { payment, user, course, enrollmentId }) =>
     aggregateId: enrollmentId,
     payload: { lms_enrollment_id: enrollmentId, payment_status: 'REFUNDED' },
   });
-  await auditTx(tx, { userId: user?.id || payment.userId, action: 'ACTIVITY', targetId: payment.id, targetType: 'payment', details: { event: 'PAYMENT_REFUNDED_SYNC', enrollmentId } });
   if (!eligible(user)) return true;
   await emailService.queue(tx, {
     dedupeKey: `refund:${payment.id}`, template: 'refund-confirmation', to: user.email, userId: user.id, enrollmentId,
@@ -301,10 +292,6 @@ const onEnrollmentCreated = async (db, { user, course, enrollment, source, mode 
       ...(tokenRow && { onboarding_token_hash: tokenRow.tokenHash, onboarding_token_expires_at: tokenRow.expiresAt.toISOString() }),
       learner: learnerPayload(user),
     },
-  });
-  await auditTx(db, {
-    userId: user.id, action: 'ENROLLMENT_CREATED', targetId: enrollment.id, targetType: 'enrollment',
-    details: { source, courseId: course.id, mode, payment: 'none' },
   });
 
   if (full) {

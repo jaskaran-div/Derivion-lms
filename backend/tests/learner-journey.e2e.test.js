@@ -781,7 +781,6 @@ describe('learner journey LMS <-> Operations', { skip: skipReason }, () => {
       assert.equal(await prisma.onboardingToken.count({ where: { enrollmentId: enr.id } }), tokensBefore, 'no new link');
       assert.equal(await prisma.invoice.count({ where: { paymentId: second.payment.id } }), 1, 'the second payment still gets its invoice');
       assert.equal(await prisma.outboxEvent.count({ where: { type: 'payment.successful', aggregateId: enr.id } }), eventsBefore, 'Operations is not told');
-      assert.ok(await prisma.auditLog.findFirst({ where: { action: 'PAYMENT_VERIFIED', targetId: second.payment.id } }), 'audit entry written');
 
       await flush();
       const msgs = mailsTo(state.user.email, 'Additional payment');
@@ -890,7 +889,6 @@ describe('learner journey LMS <-> Operations', { skip: skipReason }, () => {
       const retry = await fetch(`${opsUrl}/api/operations/integration/emails/${row.id}/retry`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
       assert.equal(retry.status, 200, await retry.clone().text());
       assert.equal((await prisma.emailLog.findUnique({ where: { id: log.id } })).status, 'PENDING');
-      assert.ok(await prisma.auditLog.findFirst({ where: { action: 'ADMIN_ACTION', targetId: log.id } }));
 
       assert.equal((await emailService.processBatch()).sent, 1);
       await runOutbox();
