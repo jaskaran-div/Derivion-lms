@@ -25,7 +25,7 @@ export default function AddLearnerModal({ courseId, onClose, onEnrolled }: {
   // Search a moment after typing stops
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 2) { setResults(null); return; }
+    if (q.length < 2) return; // the list is hidden below 2 characters
     let cancelled = false;
     const t = setTimeout(() => {
       setSearching(true);
