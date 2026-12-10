@@ -13,7 +13,7 @@ const istDate = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { tim
 const STATUS_BADGE: Record<string, string> = { ACTIVE: "badge-primary", COMPLETED: "badge-success", REFUNDED: "badge-danger" };
 
 // Admin: everyone enrolled in this course, with their login ID and progress
-export default function CourseLearnersAdmin({ courseId, courseSlug }: { courseId: string; courseSlug: string }) {
+export default function CourseLearnersAdmin({ courseId, courseSlug, reloadKey = 0 }: { courseId: string; courseSlug: string; reloadKey?: number }) {
   const [rows, setRows] = useState<CourseEnrollmentRow[] | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("ALL");
@@ -36,7 +36,7 @@ export default function CourseLearnersAdmin({ courseId, courseSlug }: { courseId
     return () => {
       cancelled = true;
     };
-  }, [courseId]);
+  }, [courseId, reloadKey]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();

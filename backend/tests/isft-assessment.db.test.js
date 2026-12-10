@@ -451,4 +451,34 @@ describe('ISFT accredited assessment (real database)', { skip }, () => {
     const partial = await call(content.reorderContents, req(admin(), { params: { sectionId: section.id }, body: { ids: [made[0].id] } }));
     assert.equal(partial.statusCode, 400);
   });
+
+  it('moves a lesson to another section, keeping its file and progress', async () => {
+    const s1 = await prisma.section.create({ data: { title: 'Move from', courseId: ids.course.id, isPublished: true } });
+    const s2 = await prisma.section.create({ data: { title: 'Move to', courseId: ids.course.id, isPublished: true } });
+    const video = await prisma.content.create({ data: { title: 'Video', type: 'VIDEO', sectionId: s1.id, order: 0, s3Key: 'courses/videos/keep.mp4', duration: 90 } });
+    const after = await prisma.content.create({ data: { title: 'After', type: 'LINK', sectionId: s1.id, order: 1 } });
+    const x = await prisma.content.create({ data: { title: 'X', type: 'LINK', sectionId: s2.id, order: 0 } });
+    const y = await prisma.content.create({ data: { title: 'Y', type: 'LINK', sectionId: s2.id, order: 1 } });
+    await prisma.contentProgress.create({ data: { userId: ids.learner.id, contentId: video.id, watchedSeconds: 40 } });
+
+    const r = await call(content.moveContent, req(admin(), { params: { id: video.id }, body: { sectionId: s2.id, index: 1 } }));
+    assert.equal(r.statusCode, 200);
+    const inS2 = await prisma.content.findMany({ where: { sectionId: s2.id }, orderBy: { order: 'asc' } });
+    assert.deepEqual(inS2.map((c) => c.title), ['X', 'Video', 'Y']);
+    assert.deepEqual(inS2.map((c) => c.order), [0, 1, 2]);
+    const moved = inS2[1];
+    assert.equal(moved.id, video.id);
+    assert.equal(moved.s3Key, 'courses/videos/keep.mp4');
+    assert.equal((await prisma.content.findUnique({ where: { id: after.id } })).order, 0, 'gap closed in the old section');
+    const progress = await prisma.contentProgress.findUnique({ where: { userId_contentId: { userId: ids.learner.id, contentId: video.id } } });
+    assert.equal(progress.watchedSeconds, 40);
+
+    // Not to another course
+    const otherCourse = await prisma.course.create({ data: { title: `Other ${runId}`, slug: `other-${runId}`, description: 'x', categoryId: ids.category.id } });
+    const foreign = await prisma.section.create({ data: { title: 'Foreign', courseId: otherCourse.id } });
+    const bad = await call(content.moveContent, req(admin(), { params: { id: video.id }, body: { sectionId: foreign.id } }));
+    assert.equal(bad.statusCode, 400);
+    await prisma.course.delete({ where: { id: otherCourse.id } });
+    void x; void y;
+  });
 });

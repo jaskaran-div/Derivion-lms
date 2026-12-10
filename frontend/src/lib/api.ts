@@ -235,6 +235,8 @@ export const coursesAPI = {
   updateContent: (id: string, data: object) =>
     api.put(`/courses/admin/contents/${id}`, data),
   deleteContent: (id: string) => api.delete(`/courses/admin/contents/${id}`),
+  moveContent: (id: string, sectionId: string, index?: number) =>
+    api.put(`/courses/admin/contents/${id}/move`, { sectionId, index }),
   reorderContents: (sectionId: string, ids: string[]) =>
     api.put(`/courses/admin/sections/${sectionId}/contents/reorder`, { ids }),
   // `meta` (duration read from the file in the browser) is awaited only when the upload is saved, so it

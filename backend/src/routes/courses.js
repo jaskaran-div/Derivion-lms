@@ -8,7 +8,7 @@ const {
   initPreviewMultipart, completePreviewMultipart, abortPreviewMultipart, adminGetCourseEnrollments, adminSetEnrollmentAccess,
 } = require('../controllers/courseController');
 const {
-  createSection, updateSection, deleteSection, reorderSections, reorderContents,
+  createSection, updateSection, deleteSection, reorderSections, reorderContents, moveContent,
   createContent, uploadContent, getPresignedUrl, updateContent, deleteContent,
   getContentForStudent, updateProgress, syncContentDuration,
   initContentMultipart, completeContentMultipart, abortContentMultipart,
@@ -114,6 +114,7 @@ router.post('/admin/sections/:sectionId/contents', ...adminAuth, createContent);
 router.put('/admin/contents/:id', ...adminAuth, updateContent);
 router.delete('/admin/contents/:id', ...adminAuth, deleteContent);
 router.put('/admin/sections/:sectionId/contents/reorder', ...adminAuth, reorderContents);
+router.put('/admin/contents/:id/move', ...adminAuth, moveContent);
 
 // Assignment lessons
 router.get('/admin/contents/:id/assignment', ...adminAuth, assignments.adminGetAssignment);

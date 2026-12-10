@@ -9,11 +9,12 @@ import toast from "react-hot-toast";
 import CourseDetailsEditor, { type EditableCourse } from "@/components/course/CourseDetailsEditor";
 import CourseSheetsAdmin from "@/components/course/CourseSheetsAdmin";
 import CourseLearnersAdmin from "@/components/course/CourseLearnersAdmin";
+import AddLearnerModal from "@/components/course/AddLearnerModal";
 import ErrorState from "@/components/ui/ErrorState";
 import PageSkeleton from "@/components/ui/PageSkeleton";
 import { readVideoMeta } from "@/lib/videoMeta";
 import {
-  ArrowLeft, Plus, Trash2, Upload, ChevronDown, ChevronUp, FileText, Link2, HelpCircle, ToggleLeft, ToggleRight, GripVertical, Lock, Unlock, Film, Book, Pencil, Check, X, Eye, EyeOff, ExternalLink, ArrowUp, ArrowDown, FileUp, ClipboardList,
+  ArrowLeft, Plus, Trash2, Upload, ChevronDown, ChevronUp, FileText, Link2, HelpCircle, ToggleLeft, ToggleRight, GripVertical, Lock, Unlock, Film, Book, Pencil, Check, X, Eye, EyeOff, ExternalLink, ArrowUp, ArrowDown, FileUp, ClipboardList, UserPlus,
 } from "lucide-react";
 import { useBusy } from "@/lib/useBusy";
 import LoadingButton from "@/components/ui/LoadingButton";
@@ -68,6 +69,8 @@ export default function CourseEditPage() {
   const { run, isBusy } = useBusy();
   // Lesson whose "Unlock when these quizzes are passed" panel is open, with the ticked quiz lessons
   const [prereqFor, setPrereqFor] = useState<{ id: string; ids: string[] } | null>(null);
+  const [addingLearner, setAddingLearner] = useState(false);
+  const [learnersKey, setLearnersKey] = useState(0);
 
 
   // Load the quiz bank the first time the admin picks "Quiz" as a content type
@@ -137,6 +140,46 @@ export default function CourseEditPage() {
         toast.error(apiErrorMessage(err, "Failed to move lesson."));
       }
     });
+
+  // Drag a lesson onto another lesson (lands before it) or onto a section (lands at its end), in any section
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const moveToSection = (contentId: string, sectionId: string, index?: number) =>
+    run(`move:${contentId}`, async () => {
+      try {
+        await coursesAPI.moveContent(contentId, sectionId, index);
+        setExpandedSections((prev) => new Set(prev).add(sectionId));
+        await loadCourse();
+        toast.success("Lesson moved.");
+      } catch (err) {
+        toast.error(apiErrorMessage(err, "Failed to move lesson."));
+      }
+    });
+  const dropOn = (e: React.DragEvent, sectionId: string, index?: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const id = dragId || e.dataTransfer.getData("text/plain");
+    setDragId(null);
+    setDropTarget(null);
+    if (!id || !course) return;
+    // Dropping a lesson below its own position: account for it leaving the list first
+    const from = course.sections.find((s) => s.contents.some((c) => c.id === id));
+    let target = index;
+    if (from && from.id === sectionId && target !== undefined) {
+      const ordered = [...from.contents].sort((a, b) => a.order - b.order);
+      const cur = ordered.findIndex((c) => c.id === id);
+      if (cur === target || cur + 1 === target) return;
+      if (cur < target) target -= 1;
+    }
+    moveToSection(id, sectionId, target);
+  };
+  const allowDrop = (key: string) => (e: React.DragEvent) => {
+    if (!dragId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    if (dropTarget !== key) setDropTarget(key);
+  };
 
   const savePrereqs = () => {
     if (!prereqFor) return;
@@ -345,6 +388,9 @@ export default function CourseEditPage() {
           </div>
         </div>
         <div className="page-actions">
+          <button className="btn btn-primary" onClick={() => setAddingLearner(true)}>
+            <UserPlus size={16} /> Add student
+          </button>
           <Link href={`/courses/${course.slug}`} target="_blank" className="btn btn-secondary">
             <ExternalLink size={16} /> View as learner
           </Link>
@@ -416,7 +462,11 @@ export default function CourseEditPage() {
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {course.sections.sort((a, b) => a.order - b.order).map((section, si) => (
-                <div key={section.id} className="accordion-item">
+                <div key={section.id} className="accordion-item"
+                  onDragOver={allowDrop(`section:${section.id}`)}
+                  onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null); }}
+                  onDrop={(e) => dropOn(e, section.id)}
+                  style={dropTarget === `section:${section.id}` ? { outline: "2px dashed var(--primary)", outlineOffset: 2 } : undefined}>
                   {/* Section header */}
                   <div className="accordion-header">
                     <div style={{ display: "flex", alignItems: "center", gap: 10, flex: 1 }}>
@@ -473,8 +523,18 @@ export default function CourseEditPage() {
                         <Fragment key={content.id}>
                         <div
                           className="accordion-lesson"
-                          style={{ flexWrap: "wrap", gap: 10, alignItems: "flex-start" }}
+                          draggable={uploadProgress[content.id] === undefined && renaming?.id !== content.id}
+                          onDragStart={(e) => { setDragId(content.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", content.id); }}
+                          onDragEnd={() => { setDragId(null); setDropTarget(null); }}
+                          onDragOver={allowDrop(`lesson:${content.id}`)}
+                          onDrop={(e) => dropOn(e, section.id, ci)}
+                          style={{
+                            flexWrap: "wrap", gap: 10, alignItems: "flex-start",
+                            opacity: dragId === content.id ? 0.4 : 1,
+                            boxShadow: dropTarget === `lesson:${content.id}` && dragId !== content.id ? "inset 0 3px 0 var(--primary)" : undefined,
+                          }}
                         >
+                          <GripVertical size={14} color="var(--gray-400)" style={{ cursor: "grab", flexShrink: 0, marginTop: 2 }} aria-label="Drag to move" />
                           <div style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
                             <LoadingButton loading={isBusy(`move:${content.id}`)} className="btn btn-ghost btn-icon btn-sm" style={{ height: 18, padding: 0 }}
                               onClick={() => moveContent(section, content.id, -1)} disabled={ci === 0} title="Move up" aria-label={`Move ${content.title} up`}>
@@ -604,6 +664,22 @@ export default function CourseEditPage() {
                           >
                             <Pencil size={13} />
                           </button>
+                          {course.sections.length > 1 && (
+                            <select
+                              className="form-control"
+                              style={{ width: 150, height: 30, padding: "2px 8px", fontSize: 12 }}
+                              value=""
+                              disabled={isBusy(`move:${content.id}`)}
+                              aria-label={`Move ${content.title} to another section`}
+                              title="Move to another section"
+                              onChange={(e) => e.target.value && moveToSection(content.id, e.target.value)}
+                            >
+                              <option value="">Move to section…</option>
+                              {[...course.sections].sort((a, b) => a.order - b.order).filter((s) => s.id !== section.id).map((s) => (
+                                <option key={s.id} value={s.id}>{s.title}</option>
+                              ))}
+                            </select>
+                          )}
                           <button
                             className="btn btn-ghost btn-icon btn-sm"
                             onClick={() => setPrereqFor(prereqFor?.id === content.id ? null : { id: content.id, ids: content.unlockAfterQuizContentIds || [] })}
@@ -739,7 +815,10 @@ export default function CourseEditPage() {
         </div>
       </div>
 
-      <CourseLearnersAdmin courseId={course.id} courseSlug={course.slug} />
+      <CourseLearnersAdmin courseId={course.id} courseSlug={course.slug} reloadKey={learnersKey} />
+      {addingLearner && (
+        <AddLearnerModal courseId={course.id} onClose={() => setAddingLearner(false)} onEnrolled={() => setLearnersKey((k) => k + 1)} />
+      )}
 
       <CourseSheetsAdmin courseId={course.id} />
     </AppLayout>

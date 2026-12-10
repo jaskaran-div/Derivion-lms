@@ -182,6 +182,12 @@ const enrollUser = async (req, res) => {
   try {
     const { id: userId } = req.params;
     const { courseId } = req.body;
+    const [user, course] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { id: true } }),
+      courseId ? prisma.course.findUnique({ where: { id: String(courseId) }, select: { id: true } }) : null,
+    ]);
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+    if (!course) return res.status(404).json({ success: false, message: 'Course not found.' });
 
     const existing = await prisma.enrollment.findUnique({
       where: { userId_courseId: { userId, courseId } },

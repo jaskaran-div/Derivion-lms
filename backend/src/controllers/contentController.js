@@ -138,6 +138,38 @@ const updateCourseStats = async (courseId) => {
   }
 };
 
+// PUT /api/admin/contents/:id/move  { sectionId, index } — move a lesson to any position in any section of
+// the same course. The lesson row is kept, so its uploaded file, quiz link and learner progress move with it.
+const moveContent = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const targetSectionId = String(req.body.sectionId || '');
+    const content = await prisma.content.findUnique({ where: { id }, select: { id: true, sectionId: true, section: { select: { courseId: true } } } });
+    if (!content) return res.status(404).json({ success: false, message: 'Lesson not found.' });
+    const target = await prisma.section.findUnique({ where: { id: targetSectionId }, select: { id: true, courseId: true } });
+    if (!target || target.courseId !== content.section.courseId) {
+      return res.status(400).json({ success: false, message: 'Lessons can only move to a section of the same course.' });
+    }
+    const siblings = await prisma.content.findMany({
+      where: { sectionId: target.id, id: { not: id } }, orderBy: [{ order: 'asc' }, { createdAt: 'asc' }], select: { id: true },
+    });
+    const index = Math.max(0, Math.min(siblings.length, Number.isInteger(req.body.index) ? req.body.index : siblings.length));
+    const ordered = siblings.map((s) => s.id);
+    ordered.splice(index, 0, id);
+    const ops = ordered.map((cid, order) => prisma.content.update({ where: { id: cid }, data: cid === id ? { order, sectionId: target.id } : { order } }));
+    // Close the gap left in the old section
+    if (content.sectionId !== target.id) {
+      const old = await prisma.content.findMany({ where: { sectionId: content.sectionId, id: { not: id } }, orderBy: [{ order: 'asc' }, { createdAt: 'asc' }], select: { id: true } });
+      old.forEach((s, order) => ops.push(prisma.content.update({ where: { id: s.id }, data: { order } })));
+    }
+    await prisma.$transaction(ops);
+    res.json({ success: true, message: 'Lesson moved.' });
+  } catch (error) {
+    console.error('moveContent error:', error);
+    res.status(500).json({ success: false, message: 'Failed to move lesson.' });
+  }
+};
+
 // POST /api/admin/sections/:sectionId/contents
 const createContent = async (req, res) => {
   try {
@@ -661,7 +693,7 @@ const syncContentDuration = async (req, res) => {
 };
 
 module.exports = {
-  createSection, updateSection, deleteSection, reorderSections, reorderContents,
+  createSection, updateSection, deleteSection, reorderSections, reorderContents, moveContent,
   createContent, uploadContent, getPresignedUrl, updateContent, deleteContent,
   getContentForStudent, updateProgress, syncContentDuration,
   initContentMultipart, completeContentMultipart, abortContentMultipart,
